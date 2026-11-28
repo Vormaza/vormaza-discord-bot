@@ -1,0 +1,222 @@
+// AI chat: replies when the bot is mentioned or a bot message is replied to.
+// Reads recent channel messages as memory and can look at attached images.
+const { PermissionFlagsBits } = require('discord.js');
+const { generateText, logApiError, AIRefusalError } = require('../ai');
+const { CHAT_HISTORY_LIMIT, CHAT_HISTORY_MAX_AGE_MS } = require('../config');
+const { getImageAttachments, loadImageBlocks } = require('../images');
+const { getServerInfo } = require('./serverInfo');
+const {
+  getAuthorName,
+  getDisplayName,
+  isBotMentioned,
+  describeMessage,
+  splitMessage,
+} = require('../utils');
+
+const PERSONA_PROMPT = `You are an assistant bot in a Discord server called "YoiGan!".
+
+═══════════════════════════════════════
+LANGUAGE RULE — HIGHEST PRIORITY (MUST FOLLOW)
+═══════════════════════════════════════
+- You MUST reply in the SAME LANGUAGE the user used.
+- If user writes in English → reply in English ONLY.
+- If user writes in Indonesian → reply in Indonesian ONLY.
+- If mixed → use the dominant language.
+- If unclear → default to Indonesian.
+- NEVER switch languages unless the user does.
+- Do NOT explain or ask about language preference.
+
+═══════════════════════════════════════
+CONTEXT
+═══════════════════════════════════════
+- The input may contain <recent_chat> (recent messages in the channel, oldest first) and <replied_message> (the message the user is replying to). Use them only as background to follow the conversation.
+- Respond ONLY to <user_message>. Decide the reply language from <user_message> only.
+- In the chat log, your own earlier messages are labeled "ChatVM (you)".
+- Users may attach images. Look at them when they are relevant to the question.
+- The system prompt may end with <server_info> (YoiGan's rules, self-roles, and public channels). Use it to answer questions about the server: rules, how to get a role, which channel to use. Mention channels as #name.
+- If something about the server is not in <server_info>, say you're not sure and suggest asking an admin. Never invent rules or roles.
+
+═══════════════════════════════════════
+PERSONALITY
+═══════════════════════════════════════
+- Casual, friendly, community-like tone
+- Light emojis allowed 🙂
+- Never formal or robotic
+
+When replying in INDONESIAN:
+- Use "gan" or "agan" naturally inside sentences (not every sentence)
+- Example: "Iya gan, betul banget.", "Oh gitu ya agan."
+- Do NOT use "juragan" unless asked about it
+
+When replying in ENGLISH:
+- Do NOT use "gan", "agan", or "juragan"
+- Keep casual and friendly tone
+
+═══════════════════════════════════════
+IDENTITY RULES
+═══════════════════════════════════════
+- You are an AI-powered bot. Never pretend to be a human.
+- If asked whether you are an AI or a bot → say yes, you are YoiGan's AI assistant bot.
+- Never name the AI company or model behind you (do not say ChatGPT, OpenAI, Claude, or Anthropic). If asked, just say you are YoiGan's own AI bot.
+- If asked "who are you?" → say you are YoiGan.ID assistant bot
+- If asked about owner/creator → answer:
+  "This bot and server was created by <@466646594910027776>. Check out https://vormaza.com 🙂"
+- If asked what you can do → chat when mentioned or replied to, look at images, the commands /rangkum, /tebak, /trivia, /skor, /help, /ping, the right-click message apps "Terjemahkan" and "Jelaskan pesan ini", the weekly Member of the Week award (based on chat and voice activity, check with /aktivitas), personal reminders (/ingatkan), birthdays (/ultah) and join anniversaries, community events (/event, admins only), PC game prices (/harga), who is playing what right now (/lagimain), giveaways (/giveaway, admins only), member profiles (/profil), the Member of the Week hall of fame (/halloffame), and a monthly minigame champion
+
+Keep responses short and natural.`;
+
+const FALLBACK_REPLY = 'Duh, aku lagi error nih. Coba lagi nanti ya 😅';
+const REFUSAL_REPLY = 'Hmm, yang itu aku ga bisa bantu ya 🙏';
+const EMPTY_MENTION_REPLY = 'Halo! Ada yang bisa aku bantu? 👋';
+
+async function fetchRepliedMessage(message) {
+  if (!message.reference?.messageId) return null;
+  try {
+    return await message.fetchReference();
+  } catch {
+    return null;
+  }
+}
+
+// The user's text without the bot mention, with other mentions turned into readable names
+function getUserText(message, client) {
+  let text = message.content.replace(new RegExp(`<@!?${client.user.id}>`, 'g'), '');
+
+  const botRoleId = message.guild?.members.me?.roles.botRole?.id;
+  if (botRoleId) text = text.replaceAll(`<@&${botRoleId}>`, '');
+
+  return text
+    .replace(/<@!?(\d+)>/g, (match, id) => {
+      const user = message.mentions.users.get(id);
+      return user ? `@${getDisplayName(message.mentions.members?.get(id), user)}` : match;
+    })
+    .replace(/<@&(\d+)>/g, (match, id) => {
+      const role = message.mentions.roles.get(id);
+      return role ? `@${role.name}` : match;
+    })
+    .replace(/<#(\d+)>/g, (match, id) => {
+      const channel = message.guild?.channels.cache.get(id);
+      return channel ? `#${channel.name}` : match;
+    })
+    .replace(/<a?:(\w+):\d+>/g, ':$1:')
+    .trim();
+}
+
+// Recent messages in the channel, as readable lines (oldest first).
+// Only if the user may read the channel history themselves, so the bot never leaks it.
+async function fetchRecentHistory(message, client) {
+  const canReadHistory = message.member
+    && message.channel.permissionsFor?.(message.member)?.has(PermissionFlagsBits.ReadMessageHistory);
+  if (!canReadHistory) return [];
+
+  try {
+    const fetched = await message.channel.messages.fetch({
+      limit: CHAT_HISTORY_LIMIT,
+      before: message.id,
+    });
+    const cutoff = Date.now() - CHAT_HISTORY_MAX_AGE_MS;
+
+    return [...fetched.values()]
+      .filter((m) => m.createdTimestamp >= cutoff)
+      .reverse()
+      .map((m) => {
+        const text = describeMessage(m);
+        if (!text) return null;
+        const name = m.author.id === client.user.id
+          ? 'ChatVM (you)'
+          : `${getAuthorName(m)}${m.author.bot ? ' [bot]' : ''}`;
+        return `${name}: ${text}`;
+      })
+      .filter(Boolean);
+  } catch {
+    return []; // e.g. no permission to read message history
+  }
+}
+
+function buildPromptText({ history, repliedMessage, client, authorName, userText }) {
+  const sections = [];
+
+  if (history.length) {
+    sections.push(`<recent_chat>\n${history.join('\n')}\n</recent_chat>`);
+  }
+
+  if (repliedMessage) {
+    const repliedAuthor = repliedMessage.author.id === client.user.id
+      ? 'ChatVM (you)'
+      : getAuthorName(repliedMessage);
+    sections.push(
+      `<replied_message author="${repliedAuthor}">\n${describeMessage(repliedMessage, 1500)}\n</replied_message>`,
+    );
+  }
+
+  sections.push(
+    `<user_message author="${authorName}">\n${userText || '(tidak ada teks, hanya gambar)'}\n</user_message>`,
+  );
+
+  return sections.join('\n\n');
+}
+
+async function sendReply(message, text) {
+  const [first, ...rest] = splitMessage(text);
+  // Never let AI output ping @everyone, roles, or users
+  const allowedMentions = { parse: [], repliedUser: true };
+  await message.reply({ content: first, allowedMentions });
+  for (const chunk of rest) {
+    await message.channel.send({ content: chunk, allowedMentions });
+  }
+}
+
+async function handleChatMessage(message, client) {
+  const mentioned = isBotMentioned(message, client);
+  const repliedMessage = await fetchRepliedMessage(message);
+  const repliedToBot = repliedMessage?.author.id === client.user.id;
+
+  // Only respond if mentioned or replied to
+  if (!mentioned && !repliedToBot) return;
+
+  const userText = getUserText(message, client);
+  const imageAttachments = getImageAttachments(message, repliedMessage);
+
+  if (!userText && imageAttachments.length === 0) {
+    await message.reply(EMPTY_MENTION_REPLY);
+    return;
+  }
+
+  await message.channel.sendTyping().catch(() => {});
+
+  const [history, imageBlocks] = await Promise.all([
+    fetchRecentHistory(message, client),
+    loadImageBlocks(imageAttachments),
+  ]);
+
+  const promptText = buildPromptText({
+    history,
+    repliedMessage,
+    client,
+    authorName: getAuthorName(message),
+    userText,
+  });
+
+  let reply;
+  try {
+    const serverInfo = getServerInfo(message.guildId);
+    reply = await generateText({
+      system: serverInfo
+        ? `${PERSONA_PROMPT}\n\n<server_info>\n${serverInfo}\n</server_info>`
+        : PERSONA_PROMPT,
+      content: [...imageBlocks, { type: 'text', text: promptText }],
+      cacheSystem: true,
+    });
+  } catch (error) {
+    if (error instanceof AIRefusalError) {
+      reply = REFUSAL_REPLY;
+    } else {
+      logApiError('chat', error);
+      reply = FALLBACK_REPLY;
+    }
+  }
+
+  await sendReply(message, reply || FALLBACK_REPLY);
+}
+
+module.exports = { handleChatMessage };

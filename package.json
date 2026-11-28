@@ -1,7 +1,7 @@
 {
   "name": "vormaza-bot",
   "version": "1.0.0",
-  "description": "Vormaza Discord Chatbot with OpenAI",
+  "description": "Vormaza Discord Chatbot with Claude",
   "main": "index.js",
   "scripts": {
     "start": "node index.js"
@@ -10,13 +10,13 @@
     "discord",
     "bot",
     "chatbot",
-    "openai"
+    "claude"
   ],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "discord.js": "^14.14.1",
-    "dotenv": "^16.3.1",
-    "openai": "^4.20.1"
+    "dotenv": "^16.3.1"
   }
 }

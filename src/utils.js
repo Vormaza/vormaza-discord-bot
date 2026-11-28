@@ -1,0 +1,90 @@
+// Small shared helpers
+
+function getRandomItem(array) {
+  return array[Math.floor(Math.random() * array.length)];
+}
+
+// Don't cut between the two halves of an emoji (a UTF-16 surrogate pair):
+// a broken emoji makes the request JSON invalid for the Claude API
+function safeCutIndex(text, index) {
+  const code = text.charCodeAt(index - 1);
+  return code >= 0xd800 && code <= 0xdbff ? index - 1 : index;
+}
+
+function truncate(text, maxLength) {
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, safeCutIndex(text, maxLength - 1))}…`;
+}
+
+// Name shown in the server (nickname > global name > username)
+function getDisplayName(member, user) {
+  return member?.displayName ?? user?.globalName ?? user?.username ?? 'Seseorang';
+}
+
+function getAuthorName(message) {
+  return getDisplayName(message.member, message.author);
+}
+
+// True when the message explicitly mentions the bot (user mention or the bot's own role)
+function isBotMentioned(message, client) {
+  if (new RegExp(`<@!?${client.user.id}>`).test(message.content)) return true;
+  const botRoleId = message.guild?.members.me?.roles.botRole?.id;
+  return Boolean(botRoleId && message.content.includes(`<@&${botRoleId}>`));
+}
+
+// "09.21" in Indonesian time
+function formatTime(date) {
+  return date.toLocaleTimeString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+// One-line, readable version of a message (for chat history and summaries)
+function describeMessage(message, maxLength = 400) {
+  const parts = [];
+  if (message.cleanContent) parts.push(message.cleanContent);
+
+  const imageCount = message.attachments.filter((a) => a.contentType?.startsWith('image/')).size;
+  const fileCount = message.attachments.size - imageCount;
+  if (imageCount) parts.push(`[${imageCount} gambar]`);
+  if (fileCount) parts.push(`[${fileCount} file]`);
+  if (message.stickers.size) parts.push(`[stiker: ${message.stickers.map((s) => s.name).join(', ')}]`);
+
+  if (!message.cleanContent && message.embeds.length) {
+    const embed = message.embeds[0];
+    const embedText = [embed.title, embed.description].filter(Boolean).join(' - ');
+    if (embedText) parts.push(`[embed] ${embedText}`);
+  }
+
+  return truncate(parts.join(' ').replace(/\s+/g, ' ').trim(), maxLength);
+}
+
+// Discord messages are limited to 2000 characters
+function splitMessage(text, maxLength = 2000) {
+  const chunks = [];
+  let remaining = text;
+
+  while (remaining.length > maxLength) {
+    let cut = remaining.lastIndexOf('\n', maxLength);
+    if (cut < maxLength / 2) cut = remaining.lastIndexOf(' ', maxLength);
+    if (cut < maxLength / 2) cut = safeCutIndex(remaining, maxLength);
+    chunks.push(remaining.slice(0, cut).trimEnd());
+    remaining = remaining.slice(cut).trimStart();
+  }
+
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+module.exports = {
+  getRandomItem,
+  truncate,
+  getDisplayName,
+  getAuthorName,
+  isBotMentioned,
+  formatTime,
+  describeMessage,
+  splitMessage,
+};

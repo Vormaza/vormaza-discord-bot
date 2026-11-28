@@ -1,0 +1,379 @@
+// Slash commands: definitions, registration, and routing
+const {
+  SlashCommandBuilder,
+  ContextMenuCommandBuilder,
+  ApplicationCommandType,
+  InteractionContextType,
+  EmbedBuilder,
+  MessageFlags,
+  PermissionFlagsBits,
+  ChannelType,
+} = require('discord.js');
+const games = require('./features/games');
+const messageTools = require('./features/messageTools');
+const { handleRangkum, DEFAULT_MESSAGE_COUNT } = require('./features/summary');
+const { handleAktivitas } = require('./features/activity');
+const { handleIngatkan } = require('./features/reminders');
+const { handleEvent } = require('./features/events');
+const { handleUltah, MONTH_CHOICES } = require('./features/celebrations');
+const { handleHarga } = require('./features/prices');
+const { handleProfil } = require('./features/profile');
+const { handleHallOfFame } = require('./features/activity');
+const { handleGiveaway, handleGiveawayButton } = require('./features/giveaways');
+const { handleLagiMain } = require('./features/nowPlaying');
+const { MINIGAMES_CHANNEL_ID, BUMP_CHANNEL_ID, WELCOME_CHANNEL_ID } = require('./config');
+
+const categoryOption = (option) => option
+  .setName('kategori')
+  .setDescription('Kategori soal (kosongkan untuk acak)')
+  .addChoices(...games.CATEGORY_CHOICES);
+
+const COMMAND_DEFINITIONS = [
+  new SlashCommandBuilder()
+    .setName('help')
+    .setDescription('Lihat semua fitur ChatVM'),
+  new SlashCommandBuilder()
+    .setName('ping')
+    .setDescription('Cek bot hidup dan kecepatan responnya'),
+  new SlashCommandBuilder()
+    .setName('rangkum')
+    .setDescription('Rangkum obrolan terakhir di channel ini')
+    .addIntegerOption((option) => option
+      .setName('jumlah')
+      .setDescription(`Berapa pesan terakhir yang dirangkum (default ${DEFAULT_MESSAGE_COUNT})`)
+      .setMinValue(10)
+      .setMaxValue(100)),
+  new SlashCommandBuilder()
+    .setName('tebak')
+    .setDescription('Main tebak-tebakan: ketik jawaban di chat (di #minigames)')
+    .addStringOption(categoryOption),
+  new SlashCommandBuilder()
+    .setName('trivia')
+    .setDescription('Main trivia pilihan ganda (di #minigames)')
+    .addStringOption(categoryOption),
+  new SlashCommandBuilder()
+    .setName('skor')
+    .setDescription('Lihat papan skor minigame')
+    .addStringOption((option) => option
+      .setName('periode')
+      .setDescription('Bulan ini (default) atau sepanjang masa')
+      .addChoices(
+        { name: 'Bulan ini', value: 'bulan' },
+        { name: 'Sepanjang masa', value: 'semua' },
+      )),
+  new SlashCommandBuilder()
+    .setName('harga')
+    .setDescription('Cek harga termurah sebuah game PC (Steam Indonesia + toko lain)')
+    .addStringOption((option) => option
+      .setName('game')
+      .setDescription('Judul game, contoh: Elden Ring')
+      .setMaxLength(100)
+      .setRequired(true)),
+  new SlashCommandBuilder()
+    .setName('profil')
+    .setDescription('Lihat kartu profil member YoiGan')
+    .addUserOption((option) => option
+      .setName('member')
+      .setDescription('Member lain (kosongkan untuk dirimu sendiri)')),
+  new SlashCommandBuilder()
+    .setName('halloffame')
+    .setDescription('Daftar pemenang Member of the Week'),
+  new SlashCommandBuilder()
+    .setName('lagimain')
+    .setDescription('Lihat siapa yang lagi main game apa sekarang')
+    .addStringOption((option) => option
+      .setName('game')
+      .setDescription('Nama game, contoh: Valorant (kosongkan untuk lihat semua game)')
+      .setMaxLength(100)),
+  new SlashCommandBuilder()
+    .setName('giveaway')
+    .setDescription('Adakan giveaway (khusus admin)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents)
+    .addSubcommand((sub) => sub
+      .setName('mulai')
+      .setDescription('Mulai giveaway baru, role Events di-ping')
+      .addStringOption((option) => option
+        .setName('hadiah')
+        .setDescription('Hadiahnya apa?')
+        .setMaxLength(200)
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('durasi')
+        .setDescription('Berapa lama? Contoh: 30m, 2j, 3d, 1d12j')
+        .setRequired(true))
+      .addIntegerOption((option) => option
+        .setName('pemenang')
+        .setDescription('Jumlah pemenang (default 1)')
+        .setMinValue(1)
+        .setMaxValue(20))
+      .addStringOption((option) => option
+        .setName('deskripsi')
+        .setDescription('Syarat atau info tambahan')
+        .setMaxLength(1000))
+      .addChannelOption((option) => option
+        .setName('channel')
+        .setDescription('Channel giveaway (default: channel ini)')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
+    .addSubcommand((sub) => sub
+      .setName('akhiri')
+      .setDescription('Akhiri giveaway sekarang dan undi pemenangnya')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor giveaway (lihat di /giveaway daftar)')
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('undiulang')
+      .setDescription('Undi pemenang tambahan/pengganti')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor giveaway')
+        .setRequired(true))
+      .addIntegerOption((option) => option
+        .setName('jumlah')
+        .setDescription('Berapa pemenang baru (default 1)')
+        .setMinValue(1)
+        .setMaxValue(20)))
+    .addSubcommand((sub) => sub
+      .setName('daftar')
+      .setDescription('Lihat giveaway yang berjalan dan yang baru selesai')),
+  new SlashCommandBuilder()
+    .setName('aktivitas')
+    .setDescription('Lihat skor Member of the Week minggu ini dan klasemen sementara')
+    .addUserOption((option) => option
+      .setName('member')
+      .setDescription('Lihat aktivitas member lain (kosongkan untuk dirimu sendiri)')),
+  new SlashCommandBuilder()
+    .setName('ingatkan')
+    .setDescription('Pengingat pribadi')
+    .addSubcommand((sub) => sub
+      .setName('buat')
+      .setDescription('Buat pengingat baru')
+      .addStringOption((option) => option
+        .setName('waktu')
+        .setDescription('Kapan? Contoh: 30m, 2j, 1j30m, 1 hari, 20:00')
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('pesan')
+        .setDescription('Ingatkan tentang apa?')
+        .setMaxLength(200)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('daftar')
+      .setDescription('Lihat pengingat kamu yang aktif'))
+    .addSubcommand((sub) => sub
+      .setName('batal')
+      .setDescription('Batalkan pengingat')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor pengingat (lihat di /ingatkan daftar)')
+        .setRequired(true))),
+  new SlashCommandBuilder()
+    .setName('event')
+    .setDescription('Jadwalkan acara komunitas (khusus admin)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents)
+    .addSubcommand((sub) => sub
+      .setName('buat')
+      .setDescription('Buat acara baru, role Events diingatkan 1 jam & 10 menit sebelumnya')
+      .addStringOption((option) => option
+        .setName('judul')
+        .setDescription('Nama acara')
+        .setMaxLength(100)
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('tanggal')
+        .setDescription('Contoh: 05/12 atau 05/12/2026')
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('jam')
+        .setDescription('Jam mulai (WIB), contoh: 20:00')
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('deskripsi')
+        .setDescription('Detail acara')
+        .setMaxLength(1000))
+      .addStringOption((option) => option
+        .setName('lokasi')
+        .setDescription('Contoh: Voice Mabar, Minecraft SMP (default: Discord YoiGan!)')
+        .setMaxLength(100))
+      .addChannelOption((option) => option
+        .setName('channel')
+        .setDescription('Channel pengumuman & pengingat (default: channel ini)')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
+    .addSubcommand((sub) => sub
+      .setName('daftar')
+      .setDescription('Lihat acara mendatang'))
+    .addSubcommand((sub) => sub
+      .setName('batal')
+      .setDescription('Batalkan acara')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor acara (lihat di /event daftar)')
+        .setRequired(true))),
+  new SlashCommandBuilder()
+    .setName('ultah')
+    .setDescription('Ulang tahun member')
+    .addSubcommand((sub) => sub
+      .setName('set')
+      .setDescription('Isi tanggal ulang tahunmu (tanpa tahun)')
+      .addIntegerOption((option) => option
+        .setName('tanggal')
+        .setDescription('Tanggal (1-31)')
+        .setMinValue(1)
+        .setMaxValue(31)
+        .setRequired(true))
+      .addIntegerOption((option) => option
+        .setName('bulan')
+        .setDescription('Bulan')
+        .addChoices(...MONTH_CHOICES)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('hapus')
+      .setDescription('Hapus tanggal ulang tahunmu'))
+    .addSubcommand((sub) => sub
+      .setName('lihat')
+      .setDescription('Lihat tanggal ulang tahun')
+      .addUserOption((option) => option
+        .setName('member')
+        .setDescription('Member lain (kosongkan untuk dirimu sendiri)')))
+    .addSubcommand((sub) => sub
+      .setName('daftar')
+      .setDescription('Lihat ulang tahun terdekat')),
+  // Right-click a message → Apps
+  new ContextMenuCommandBuilder()
+    .setName(messageTools.TRANSLATE_COMMAND)
+    .setType(ApplicationCommandType.Message),
+  new ContextMenuCommandBuilder()
+    .setName(messageTools.EXPLAIN_COMMAND)
+    .setType(ApplicationCommandType.Message),
+].map((command) => command.setContexts(InteractionContextType.Guild).toJSON());
+
+async function handleHelp(interaction) {
+  const embed = new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle('🤖 ChatVM — Bot YoiGan!')
+    .setDescription('Bot asisten khusus server YoiGan!. Ini yang bisa aku lakukan:')
+    .addFields(
+      {
+        name: '💬 Ngobrol',
+        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel YoiGan.',
+      },
+      {
+        name: '🪪 /profil & 🏛️ /halloffame',
+        value: '`/profil` kartu profilmu (gabung sejak, ultah, aktivitas, prestasi). `/halloffame` daftar pemenang Member of the Week.',
+      },
+      {
+        name: '💸 /harga [game] & 🎮 /lagimain [game]',
+        value: '`/harga` cek harga game PC termurah (Steam Indonesia + toko lain). `/lagimain` lihat siapa yang lagi main game apa, buat cari teman mabar.',
+      },
+      {
+        name: '🎉 /giveaway',
+        value: 'Admin bisa mengadakan giveaway. Klik **Ikut 🎉**, pemenang diundi otomatis saat waktunya habis.',
+      },
+      {
+        name: '📝 /rangkum [jumlah]',
+        value: 'Rangkum obrolan terakhir di channel, buat yang ketinggalan.',
+      },
+      {
+        name: '🎮 Minigame',
+        value: `Di <#${MINIGAMES_CHANNEL_ID}>:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
+      },
+      {
+        name: '🌐 Klik kanan pesan → Apps',
+        value: '**Terjemahkan**: terjemahan Indonesia ↔ Inggris\n**Jelaskan pesan ini**: penjelasan isi pesan, istilah, atau gambar\nHasilnya cuma terlihat oleh kamu.',
+      },
+      {
+        name: '🏆 Member of the Week',
+        value: `Setiap Senin jam 00.00 WIB, member paling aktif di chat dan voice minggu itu diumumkan di <#${WELCOME_CHANNEL_ID}> (plus rekap server dan topik obrolan minggu itu) dan dapat role Member of the Week. Cek posisimu pakai \`/aktivitas\`.`,
+      },
+      {
+        name: '⏰ /ingatkan',
+        value: '`/ingatkan buat` pengingat pribadi, contoh waktu: `30m`, `2j`, `20:00`. Lihat/batalkan pakai `/ingatkan daftar` dan `/ingatkan batal`.',
+      },
+      {
+        name: '🎂 /ultah',
+        value: `Isi tanggal ulang tahunmu pakai \`/ultah set\`, nanti aku ucapkan di <#${WELCOME_CHANNEL_ID}>. Member yang genap setahun (atau lebih) di YoiGan juga dapat ucapan anniversary.`,
+      },
+      {
+        name: '📅 /event',
+        value: 'Admin bisa menjadwalkan acara. Role Events diingatkan 1 jam dan 10 menit sebelum mulai.',
+      },
+      {
+        name: '🔔 Pengingat bump',
+        value: `Aku ngingetin di <#${BUMP_CHANNEL_ID}> 2 jam setelah \`/bump\` DISBOARD berhasil.`,
+      },
+      {
+        name: '👋 Sambutan',
+        value: `Member baru disambut dan member yang keluar dipamitin di <#${WELCOME_CHANNEL_ID}>.`,
+      },
+      { name: '🏓 /ping', value: 'Cek aku masih hidup atau tidak.' },
+    )
+    .setFooter({ text: 'Dibuat oleh Vormaza • vormaza.com' });
+
+  await interaction.reply({ embeds: [embed] });
+}
+
+async function handlePing(interaction) {
+  const responseMs = Date.now() - interaction.createdTimestamp;
+  const gatewayMs = interaction.client.ws.ping;
+  await interaction.reply(
+    `🏓 Pong! Respon ${responseMs} ms • Gateway ${gatewayMs >= 0 ? `${gatewayMs} ms` : 'baru nyambung'}`,
+  );
+}
+
+const COMMAND_HANDLERS = {
+  help: handleHelp,
+  ping: handlePing,
+  rangkum: handleRangkum,
+  tebak: games.startTebak,
+  trivia: games.startTrivia,
+  skor: games.showScores,
+  aktivitas: handleAktivitas,
+  ingatkan: handleIngatkan,
+  event: handleEvent,
+  ultah: handleUltah,
+  harga: handleHarga,
+  profil: handleProfil,
+  halloffame: handleHallOfFame,
+  lagimain: handleLagiMain,
+  giveaway: handleGiveaway,
+};
+
+async function registerCommands(client) {
+  const registered = await client.application.commands.set(COMMAND_DEFINITIONS);
+  console.log(`⚙️  Slash commands registered: ${registered.map((c) => `/${c.name}`).join(' ')}`);
+}
+
+async function handleInteraction(interaction) {
+  try {
+    if (interaction.isButton() && interaction.customId.startsWith('trivia:')) {
+      await games.handleTriviaButton(interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('giveaway:')) {
+      await handleGiveawayButton(interaction);
+      return;
+    }
+    if (interaction.isMessageContextMenuCommand()) {
+      if (interaction.commandName === messageTools.TRANSLATE_COMMAND) {
+        await messageTools.handleTranslate(interaction);
+      } else if (interaction.commandName === messageTools.EXPLAIN_COMMAND) {
+        await messageTools.handleExplain(interaction);
+      }
+      return;
+    }
+    if (!interaction.isChatInputCommand()) return;
+
+    const handler = COMMAND_HANDLERS[interaction.commandName];
+    if (handler) await handler(interaction);
+  } catch (error) {
+    console.error(`Error handling interaction (${interaction.commandName ?? interaction.customId}):`, error);
+    const payload = { content: 'Oops, ada error. Coba lagi ya 😅', flags: MessageFlags.Ephemeral };
+    if (interaction.deferred || interaction.replied) {
+      await interaction.followUp(payload).catch(() => {});
+    } else if (interaction.isRepliable()) {
+      await interaction.reply(payload).catch(() => {});
+    }
+  }
+}
+
+module.exports = { registerCommands, handleInteraction };
