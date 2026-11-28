@@ -90,8 +90,8 @@ Teman ngobrol berbasis AI, minigame, penghargaan member mingguan, dan berbagai f
 **Kebutuhan:** Node.js 20+, bot Discord dengan intent *Message Content*, *Server Members*, dan *Presence* aktif, serta API key Anthropic.
 
 ```bash
-git clone https://github.com/Vormaza/vormaza-discrod-bot.git
-cd vormaza-discrod-bot
+git clone https://github.com/Vormaza/vormaza-discord-bot.git
+cd vormaza-discord-bot
 npm install
 cp .env.example .env   # lalu isi token & API key
 npm start
@@ -112,7 +112,7 @@ ID channel, role, dan pengaturan lain ada di [`src/config.js`](src/config.js).
 Bot berjalan sebagai service `systemd`, sehingga otomatis menyala lagi kalau crash atau server restart.
 
 ```bash
-git clone https://github.com/Vormaza/vormaza-discrod-bot.git chatvm
+git clone https://github.com/Vormaza/vormaza-discord-bot.git chatvm
 cd chatvm
 nano .env               # isi DISCORD_TOKEN & ANTHROPIC_API_KEY
 bash deploy/setup.sh    # pasang Node.js, dependensi, dan service
