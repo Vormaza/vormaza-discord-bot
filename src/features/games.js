@@ -551,6 +551,7 @@ module.exports = {
   handleTriviaButton,
   startMinigames,
   getMinigameStats,
+  addPoint,
   // exported for testing
   isCorrectAnswer,
   normalizeAnswer,

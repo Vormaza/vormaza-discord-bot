@@ -20,6 +20,11 @@ module.exports = {
   // Birthdays + join anniversaries are announced in #general every day at this hour (WIB)
   CELEBRATION_HOUR_WIB: 8,
 
+  // Indonesian holiday greetings in #general (Google's public Indonesian holiday calendar)
+  HOLIDAY_CALENDAR_URL: 'https://calendar.google.com/calendar/ical/id.indonesian%23holiday%40group.v.calendar.google.com/public/basic.ics',
+  HOLIDAY_GREETING_HOUR_WIB: 7,
+  HOLIDAY_COUNTDOWN_DAYS: 3, // "3 hari lagi menuju ..." for the big ones
+
   // /ingatkan limits
   MAX_REMINDERS_PER_USER: 10,
   MAX_REMINDER_DAYS: 30,

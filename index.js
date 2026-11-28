@@ -6,7 +6,6 @@ const {
   Events,
   GatewayIntentBits,
   Partials,
-  ActivityType,
   REST,
   Routes,
   ApplicationFlagsBitField,
@@ -24,6 +23,10 @@ const { startEvents } = require('./src/features/events');
 const { startCelebrations } = require('./src/features/celebrations');
 const { startGiveaways } = require('./src/features/giveaways');
 const { handleVoiceStateUpdate } = require('./src/features/music');
+const { handleAfkMessage } = require('./src/features/afk');
+const { startHolidays } = require('./src/features/holidays');
+const { startStatusRotation } = require('./src/features/status');
+const { handleSongQuizMessage } = require('./src/features/songQuiz');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
 // Asking for it while it's off makes login fail, so only request it when it's enabled.
@@ -65,11 +68,6 @@ async function main() {
     console.log(`👀 Presence intent (/lagimain): ${presenceEnabled ? 'on' : 'off'}`);
     console.log('🤖 Listening for mentions and replies...');
 
-    client.user.setActivity('Mention me!', {
-      type: ActivityType.Streaming,
-      url: 'https://www.twitch.tv/vormaza',
-    });
-
     try {
       await registerCommands(client);
     } catch (error) {
@@ -83,7 +81,9 @@ async function main() {
     startCelebrations(client);
     startMinigames(client);
     startGiveaways(client);
+    startHolidays(client);
     await startServerInfo(client);
+    startStatusRotation(client);
   });
 
   client.on(Events.MessageCreate, async (message) => {
@@ -93,6 +93,8 @@ async function main() {
       if (message.author.bot) return;
 
       trackMessage(message);
+      await handleAfkMessage(message);
+      if (await handleSongQuizMessage(message, client)) return;
       if (await handleGameMessage(message, client)) return;
       await handleChatMessage(message, client);
     } catch (error) {

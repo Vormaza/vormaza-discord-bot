@@ -19,6 +19,7 @@ const {
   createAudioPlayer,
   createAudioResource,
   entersState,
+  getVoiceConnection,
   joinVoiceChannel,
 } = require('@discordjs/voice');
 const {
@@ -427,6 +428,11 @@ async function handlePlay(interaction, query, source = 'otomatis') {
   }
 
   const existing = states.get(interaction.guildId);
+  // Voice is in use by something else (Tebak Lagu)
+  if (!existing && getVoiceConnection(interaction.guildId)) {
+    await interaction.reply({ content: 'Lagi ada **Tebak Lagu** di voice. Tunggu selesai dulu ya 🎤', flags: MessageFlags.Ephemeral });
+    return;
+  }
   if (existing && existing.connection.joinConfig.channelId !== voiceChannel.id) {
     await interaction.reply({
       content: `Aku lagi muter musik di <#${existing.connection.joinConfig.channelId}>. Gabung ke sana ya.`,
@@ -645,8 +651,23 @@ function handleVoiceStateUpdate(oldState, newState) {
   }
 }
 
+// Title of a song playing anywhere (for the bot's status), or null
+function getNowPlaying() {
+  for (const state of states.values()) {
+    if (state.current && state.player.state.status === AudioPlayerStatus.Playing) return state.current.title;
+  }
+  return null;
+}
+
+function hasActiveSession(guildId) {
+  return states.has(guildId);
+}
+
 module.exports = {
   RADIO_CHOICES,
+  getNowPlaying,
+  hasActiveSession,
+  runYtDlp,
   handleMusik,
   handleMusicButton,
   handleVoiceStateUpdate,

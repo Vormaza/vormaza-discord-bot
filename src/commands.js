@@ -25,6 +25,9 @@ const music = require('./features/music');
 const { handleSaran, STATUS_CHOICES } = require('./features/suggestions');
 const { handleLencana } = require('./features/achievements');
 const report = require('./features/report');
+const { handleAfk } = require('./features/afk');
+const { handleHariLibur } = require('./features/holidays');
+const songQuiz = require('./features/songQuiz');
 const { MINIGAMES_CHANNEL_ID, BUMP_CHANNEL_ID, WELCOME_CHANNEL_ID } = require('./config');
 
 const categoryOption = (option) => option
@@ -89,6 +92,34 @@ const COMMAND_DEFINITIONS = [
       .setName('game')
       .setDescription('Nama game, contoh: Valorant (kosongkan untuk lihat semua game)')
       .setMaxLength(100)),
+  new SlashCommandBuilder()
+    .setName('tebaklagu')
+    .setDescription('Tebak judul lagu dari potongan 15 detik di voice (di #minigames)')
+    .addSubcommand((sub) => sub
+      .setName('mulai')
+      .setDescription('Mulai Tebak Lagu (kamu harus di voice)')
+      .addStringOption((option) => option
+        .setName('genre')
+        .setDescription('Jenis lagu (default: campur)')
+        .addChoices(...songQuiz.GENRE_CHOICES))
+      .addIntegerOption((option) => option
+        .setName('ronde')
+        .setDescription('Jumlah ronde (default 5)')
+        .setMinValue(3)
+        .setMaxValue(10)))
+    .addSubcommand((sub) => sub
+      .setName('stop')
+      .setDescription('Hentikan Tebak Lagu')),
+  new SlashCommandBuilder()
+    .setName('afk')
+    .setDescription('Tandai kamu sedang AFK; yang mention kamu akan diberi tahu')
+    .addStringOption((option) => option
+      .setName('alasan')
+      .setDescription('Contoh: lagi kerja, tidur, makan')
+      .setMaxLength(200)),
+  new SlashCommandBuilder()
+    .setName('harilibur')
+    .setDescription('Lihat hari libur & hari besar terdekat'),
   new SlashCommandBuilder()
     .setName('saran')
     .setDescription('Kotak saran untuk server YoiGan!')
@@ -387,7 +418,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎮 Minigame',
-        value: `Di <#${MINIGAMES_CHANNEL_ID}>:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
+        value: `Di <#${MINIGAMES_CHANNEL_ID}>:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
       },
       {
         name: '🌐 Klik kanan pesan → Apps',
@@ -396,6 +427,10 @@ async function handleHelp(interaction) {
       {
         name: '🏆 Member of the Week',
         value: `Setiap Senin jam 00.00 WIB, member paling aktif di chat dan voice minggu itu diumumkan di <#${WELCOME_CHANNEL_ID}> (plus rekap server dan topik obrolan minggu itu) dan dapat role Member of the Week. Cek posisimu pakai \`/aktivitas\`.`,
+      },
+      {
+        name: '💤 /afk & 📅 /harilibur',
+        value: '`/afk` tandai kamu sedang AFK, yang mention kamu akan diberi tahu. `/harilibur` hari libur terdekat. Aku juga mengucapkan selamat di hari besar.',
       },
       {
         name: '⏰ /ingatkan',
@@ -451,6 +486,9 @@ const COMMAND_HANDLERS = {
   musik: music.handleMusik,
   saran: handleSaran,
   lencana: handleLencana,
+  tebaklagu: songQuiz.handleTebakLagu,
+  afk: handleAfk,
+  harilibur: handleHariLibur,
 };
 
 async function registerCommands(client) {
