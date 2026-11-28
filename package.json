@@ -1,8 +1,11 @@
 {
   "name": "vormaza-bot",
   "version": "1.0.0",
-  "description": "Vormaza Discord Chatbot with Claude",
+  "description": "ChatVM: a Discord bot built for the YoiGan! community server",
   "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node index.js"
   },

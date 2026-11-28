@@ -1,0 +1,18 @@
+# systemd service: keeps ChatVM running 24/7 and restarts it if it crashes or the server reboots.
+# Installed by deploy/setup.sh to /etc/systemd/system/chatvm.service
+[Unit]
+Description=ChatVM Discord bot (YoiGan!)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__APP_DIR__
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=10
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
