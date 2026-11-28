@@ -6,6 +6,7 @@ const { getWibParts, discordTime } = require('../time');
 const { getMotwStats } = require('./activity');
 const { getBirthdayText } = require('./celebrations');
 const { getMinigameStats } = require('./games');
+const { getBadgeSummary, checkAchievements } = require('./achievements');
 
 // "3 tahun 2 bulan", "5 bulan", "kurang dari sebulan"
 function formatMembership(joinedTimestamp) {
@@ -33,6 +34,8 @@ async function handleProfil(interaction) {
     return;
   }
 
+  checkAchievements(interaction.client, user, member);
+  const badges = getBadgeSummary(user.id);
   const motw = getMotwStats(user.id);
   const games = getMinigameStats(user.id);
   const birthday = getBirthdayText(user.id);
@@ -71,6 +74,7 @@ async function handleProfil(interaction) {
           + (games.championships ? `\n👑 ${games.championships}x juara bulanan` : ''),
         inline: true,
       },
+      { name: '🏅 Lencana', value: badges || 'Belum ada. Cek progresnya di `/lencana`.' },
     );
 
   await interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });

@@ -14,6 +14,9 @@ const { getRandomItem, getDisplayName, isBotMentioned } = require('../utils');
 const { loadJson, saveJson } = require('../storage');
 const { getWibDateKey, formatMonthKey } = require('../time');
 
+// Loaded lazily to avoid a circular require (achievements reads minigame stats from here)
+const checkAchievements = (...args) => require('./achievements').checkAchievements(...args);
+
 const TEBAK_DURATION_MS = 60 * 1000;
 const TEBAK_HINT_AFTER_MS = 30 * 1000;
 const TRIVIA_DURATION_MS = 20 * 1000;
@@ -329,6 +332,7 @@ async function handleGameMessage(message, client) {
     await message.reply(
       `🎉 Benar! Jawabannya **${game.quiz.answer}**. +1 poin (${points} poin bulan ini)\n${game.quiz.explanation}`,
     );
+    checkAchievements(message.client, message.author, message.member);
     return true;
   }
 
@@ -361,7 +365,10 @@ async function endTrivia(game) {
     .catch((error) => console.error('Error closing trivia:', error.message));
 
   const winners = [...game.answers.values()].filter((a) => a.index === game.correctIndex);
-  winners.forEach((w) => addPoint(w.user, w.member));
+  winners.forEach((w) => {
+    addPoint(w.user, w.member);
+    checkAchievements(game.channel.client, w.user, w.member);
+  });
 
   const correct = `${OPTION_LABELS[game.correctIndex]}. ${game.options[game.correctIndex]}`;
   const result = winners.length
@@ -501,6 +508,9 @@ async function announceMonthlyChampion(client, monthKey) {
 
   const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
   if (!channel) return;
+
+  const championMember = await channel.guild.members.fetch(champion.id).catch(() => null);
+  if (championMember) checkAchievements(client, championMember.user, championMember);
 
   const embed = new EmbedBuilder()
     .setColor(GAME_COLOR)

@@ -21,6 +21,10 @@ const { handleProfil } = require('./features/profile');
 const { handleHallOfFame } = require('./features/activity');
 const { handleGiveaway, handleGiveawayButton } = require('./features/giveaways');
 const { handleLagiMain } = require('./features/nowPlaying');
+const music = require('./features/music');
+const { handleSaran, STATUS_CHOICES } = require('./features/suggestions');
+const { handleLencana } = require('./features/achievements');
+const report = require('./features/report');
 const { MINIGAMES_CHANNEL_ID, BUMP_CHANNEL_ID, WELCOME_CHANNEL_ID } = require('./config');
 
 const categoryOption = (option) => option
@@ -85,6 +89,103 @@ const COMMAND_DEFINITIONS = [
       .setName('game')
       .setDescription('Nama game, contoh: Valorant (kosongkan untuk lihat semua game)')
       .setMaxLength(100)),
+  new SlashCommandBuilder()
+    .setName('saran')
+    .setDescription('Kotak saran untuk server YoiGan!')
+    .addSubcommand((sub) => sub
+      .setName('kirim')
+      .setDescription('Kirim saran, nanti diposting di #feedback untuk di-vote')
+      .addStringOption((option) => option
+        .setName('isi')
+        .setDescription('Saranmu')
+        .setMaxLength(1000)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('tanggapi')
+      .setDescription('Tanggapi saran (khusus admin)')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor saran')
+        .setMinValue(1)
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('status')
+        .setDescription('Status baru')
+        .addChoices(...STATUS_CHOICES)
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('catatan')
+        .setDescription('Catatan untuk member (opsional)')
+        .setMaxLength(500))),
+  new SlashCommandBuilder()
+    .setName('lencana')
+    .setDescription('Lihat lencana (achievement) dan progresnya')
+    .addUserOption((option) => option
+      .setName('member')
+      .setDescription('Member lain (kosongkan untuk dirimu sendiri)')),
+  new SlashCommandBuilder()
+    .setName('musik')
+    .setDescription('Putar musik di voice channel')
+    .addSubcommand((sub) => sub
+      .setName('putar')
+      .setDescription('Putar lagu: judul, link YouTube/SoundCloud/Spotify, playlist, atau link radio')
+      .addStringOption((option) => option
+        .setName('lagu')
+        .setDescription('Judul lagu atau link')
+        .setMaxLength(300)
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('sumber')
+        .setDescription('Cari di mana? (default: YouTube, lalu SoundCloud kalau gagal)')
+        .addChoices(
+          { name: 'Otomatis', value: 'otomatis' },
+          { name: 'YouTube', value: 'youtube' },
+          { name: 'SoundCloud', value: 'soundcloud' },
+        )))
+    .addSubcommand((sub) => sub
+      .setName('radio')
+      .setDescription('Putar radio 24/7')
+      .addStringOption((option) => option
+        .setName('stasiun')
+        .setDescription('Pilih stasiun')
+        .addChoices(...music.RADIO_CHOICES)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub.setName('skip').setDescription('Lewati lagu sekarang'))
+    .addSubcommand((sub) => sub.setName('stop').setDescription('Hentikan musik dan keluar dari voice'))
+    .addSubcommand((sub) => sub.setName('jeda').setDescription('Jeda musik'))
+    .addSubcommand((sub) => sub.setName('lanjut').setDescription('Lanjutkan musik yang dijeda'))
+    .addSubcommand((sub) => sub.setName('antrean').setDescription('Lihat antrean lagu'))
+    .addSubcommand((sub) => sub.setName('sekarang').setDescription('Lihat lagu yang sedang diputar'))
+    .addSubcommand((sub) => sub
+      .setName('volume')
+      .setDescription('Atur volume')
+      .addIntegerOption((option) => option
+        .setName('persen')
+        .setDescription('1-100')
+        .setMinValue(1)
+        .setMaxValue(100)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('ulang')
+      .setDescription('Mode ulang')
+      .addStringOption((option) => option
+        .setName('mode')
+        .setDescription('Pilih mode')
+        .addChoices(
+          { name: 'Mati', value: 'off' },
+          { name: 'Ulang lagu ini', value: 'lagu' },
+          { name: 'Ulang seluruh antrean', value: 'antrean' },
+        )
+        .setRequired(true)))
+    .addSubcommand((sub) => sub.setName('acak').setDescription('Acak urutan antrean'))
+    .addSubcommand((sub) => sub
+      .setName('hapus')
+      .setDescription('Hapus lagu dari antrean')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor lagu (lihat di /musik antrean)')
+        .setMinValue(1)
+        .setRequired(true))),
   new SlashCommandBuilder()
     .setName('giveaway')
     .setDescription('Adakan giveaway (khusus admin)')
@@ -245,6 +346,9 @@ const COMMAND_DEFINITIONS = [
   new ContextMenuCommandBuilder()
     .setName(messageTools.EXPLAIN_COMMAND)
     .setType(ApplicationCommandType.Message),
+  new ContextMenuCommandBuilder()
+    .setName(report.REPORT_COMMAND)
+    .setType(ApplicationCommandType.Message),
 ].map((command) => command.setContexts(InteractionContextType.Guild).toJSON());
 
 async function handleHelp(interaction) {
@@ -258,12 +362,20 @@ async function handleHelp(interaction) {
         value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel YoiGan.',
       },
       {
-        name: '🪪 /profil & 🏛️ /halloffame',
-        value: '`/profil` kartu profilmu (gabung sejak, ultah, aktivitas, prestasi). `/halloffame` daftar pemenang Member of the Week.',
+        name: '🪪 /profil, 🏅 /lencana & 🏛️ /halloffame',
+        value: '`/profil` kartu profilmu. `/lencana` achievement dan progresnya (dapat otomatis dari chat, voice, dan minigame). `/halloffame` pemenang Member of the Week. Ada juga **Member of the Month** tiap tanggal 1.',
+      },
+      {
+        name: '💡 /saran & 🚩 Laporkan ke mod',
+        value: '`/saran kirim` saranmu diposting di #feedback untuk di-vote. Klik kanan pesan → Apps → **Laporkan ke mod** untuk melapor diam-diam.',
       },
       {
         name: '💸 /harga [game] & 🎮 /lagimain [game]',
         value: '`/harga` cek harga game PC termurah (Steam Indonesia + toko lain). `/lagimain` lihat siapa yang lagi main game apa, buat cari teman mabar.',
+      },
+      {
+        name: '🎵 /musik',
+        value: '`/musik putar` judul atau link (YouTube, SoundCloud, Spotify, playlist, radio), `/musik radio` radio 24/7, plus skip, jeda, antrean, volume, ulang, dan acak.',
       },
       {
         name: '🎉 /giveaway',
@@ -336,6 +448,9 @@ const COMMAND_HANDLERS = {
   halloffame: handleHallOfFame,
   lagimain: handleLagiMain,
   giveaway: handleGiveaway,
+  musik: music.handleMusik,
+  saran: handleSaran,
+  lencana: handleLencana,
 };
 
 async function registerCommands(client) {
@@ -349,6 +464,10 @@ async function handleInteraction(interaction) {
       await games.handleTriviaButton(interaction);
       return;
     }
+    if (interaction.isButton() && interaction.customId.startsWith('music:')) {
+      await music.handleMusicButton(interaction);
+      return;
+    }
     if (interaction.isButton() && interaction.customId.startsWith('giveaway:')) {
       await handleGiveawayButton(interaction);
       return;
@@ -358,7 +477,13 @@ async function handleInteraction(interaction) {
         await messageTools.handleTranslate(interaction);
       } else if (interaction.commandName === messageTools.EXPLAIN_COMMAND) {
         await messageTools.handleExplain(interaction);
+      } else if (interaction.commandName === report.REPORT_COMMAND) {
+        await report.handleReportCommand(interaction);
       }
+      return;
+    }
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('report:')) {
+      await report.handleReportModal(interaction);
       return;
     }
     if (!interaction.isChatInputCommand()) return;

@@ -1,0 +1,656 @@
+// /musik: play music in voice channels.
+// Sources: YouTube & SoundCloud (search or link), YouTube playlists, Spotify track links
+// (looked up on YouTube), any yt-dlp-supported link, and direct radio streams.
+// yt-dlp fetches the audio, ffmpeg decodes it, @discordjs/voice sends it to Discord.
+const { spawn, execFile } = require('node:child_process');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  MessageFlags,
+  PermissionFlagsBits,
+} = require('discord.js');
+const {
+  AudioPlayerStatus,
+  NoSubscriberBehavior,
+  StreamType,
+  VoiceConnectionStatus,
+  createAudioPlayer,
+  createAudioResource,
+  entersState,
+  joinVoiceChannel,
+} = require('@discordjs/voice');
+const {
+  YTDLP_PATH,
+  FFMPEG_PATH,
+  MUSIC_MAX_QUEUE,
+  MUSIC_MAX_PLAYLIST,
+  MUSIC_DEFAULT_VOLUME,
+  MUSIC_IDLE_LEAVE_MS,
+  MUSIC_EMPTY_LEAVE_MS,
+} = require('../config');
+const { getDisplayName, truncate } = require('../utils');
+
+const MUSIC_COLOR = 0x1db954;
+const YTDLP_TIMEOUT_MS = 45 * 1000;
+const QUEUE_PAGE_SIZE = 15;
+
+// Radio presets are searches, not fixed links: 24/7 live streams change their IDs often
+const RADIO_STATIONS = {
+  lofi: { label: 'Lofi Hip Hop', query: 'lofi hip hop radio beats to relax study lofi girl live' },
+  synthwave: { label: 'Synthwave', query: 'synthwave radio beats to chill game lofi girl live' },
+  jazz: { label: 'Jazz Lofi', query: 'jazz lofi radio beats to chill study lofi girl live' },
+  sleep: { label: 'Lofi Sleep', query: 'lofi hip hop radio beats to sleep chill lofi girl live' },
+  cafe: { label: 'Cafe Jazz', query: 'relaxing jazz piano radio 24/7 live stream cafe' },
+};
+const RADIO_CHOICES = Object.entries(RADIO_STATIONS).map(([value, { label }]) => ({ name: label, value }));
+
+const SOURCE_LABELS = {
+  Youtube: 'YouTube',
+  YoutubeTab: 'YouTube',
+  Soundcloud: 'SoundCloud',
+  Bandcamp: 'Bandcamp',
+  Generic: 'Radio / stream',
+  direct: 'Radio / stream',
+};
+
+const states = new Map(); // guildId -> music state
+
+// ── Helpers ───────────────────────────────────────────────
+
+function formatDuration(seconds) {
+  if (!seconds && seconds !== 0) return 'LIVE';
+  const s = Math.floor(seconds % 60);
+  const m = Math.floor((seconds / 60) % 60);
+  const h = Math.floor(seconds / 3600);
+  const pad = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function isUrl(text) {
+  return /^https?:\/\//i.test(text);
+}
+
+function runYtDlp(args) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      YTDLP_PATH,
+      ['--no-warnings', '--no-check-certificates', '-J', ...args],
+      { timeout: YTDLP_TIMEOUT_MS, maxBuffer: 50 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error((stderr || error.message).split('\n').filter(Boolean).pop()));
+          return;
+        }
+        try {
+          resolve(JSON.parse(stdout));
+        } catch {
+          reject(new Error('yt-dlp returned invalid data'));
+        }
+      },
+    );
+  });
+}
+
+function toTrack(info, requestedBy) {
+  const thumbnail = info.thumbnail ?? info.thumbnails?.at(-1)?.url ?? null;
+  return {
+    title: info.title ?? info.url ?? 'Tanpa judul',
+    url: info.webpage_url ?? info.url,
+    duration: info.live_status === 'is_live' || info.is_live ? null : (info.duration ?? null),
+    isLive: info.live_status === 'is_live' || Boolean(info.is_live),
+    source: SOURCE_LABELS[info.extractor_key ?? info.ie_key] ?? info.extractor_key ?? info.ie_key ?? 'Link',
+    thumbnail,
+    uploader: info.uploader ?? info.channel ?? null,
+    requestedBy,
+    direct: false,
+  };
+}
+
+// Spotify can't be streamed: read the song title + artist from the page and find it on YouTube
+async function spotifyToSearch(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  const html = await response.text();
+  const decode = (text) => text
+    .replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"');
+
+  // Page title looks like "Song - song and lyrics by Artist | Spotify"
+  const pageTitle = html.match(/<title>([^<]*)<\/title>/)?.[1];
+  const parsed = pageTitle && decode(pageTitle).match(/^(.*?) - song(?: and lyrics)? by (.*?) \| Spotify/);
+  if (parsed) return `${parsed[2]} - ${parsed[1]}`;
+
+  const ogTitle = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1];
+  if (!ogTitle) throw new Error('Spotify song not found');
+  return decode(ogTitle);
+}
+
+async function search(query, source, requestedBy) {
+  const prefixes = source === 'soundcloud' ? ['scsearch1'] : source === 'youtube' ? ['ytsearch1'] : ['ytsearch1', 'scsearch1'];
+  let lastError;
+  for (const prefix of prefixes) {
+    try {
+      const result = await runYtDlp(['--flat-playlist', `${prefix}:${query}`]);
+      const entry = result.entries?.[0];
+      if (entry) {
+        const track = toTrack(entry, requestedBy);
+        if (!track.url?.startsWith('http')) track.url = entry.url;
+        if (prefix === 'scsearch1') track.source = 'SoundCloud';
+        if (prefix === 'ytsearch1') track.source = 'YouTube';
+        return [track];
+      }
+    } catch (error) {
+      lastError = error; // e.g. YouTube blocked: fall back to SoundCloud
+    }
+  }
+  if (lastError) throw lastError;
+  return [];
+}
+
+// Text or link -> list of tracks
+async function resolveTracks(query, source, requestedBy) {
+  if (!isUrl(query)) return search(query, source, requestedBy);
+
+  if (/open\.spotify\.com\/(intl-\w+\/)?track\//.test(query)) {
+    return search(await spotifyToSearch(query), source, requestedBy);
+  }
+  if (/open\.spotify\.com\//.test(query)) {
+    throw new Error('Untuk Spotify, baru link lagu (track) yang didukung, belum playlist/album.');
+  }
+
+  try {
+    const info = await runYtDlp(['--flat-playlist', '--playlist-end', String(MUSIC_MAX_PLAYLIST), query]);
+    if (info.entries) {
+      return info.entries
+        .filter((e) => e.url)
+        .map((e) => toTrack(e, requestedBy));
+    }
+    return [toTrack(info, requestedBy)];
+  } catch (error) {
+    // Not a page yt-dlp knows: treat it as a direct audio stream (internet radio)
+    return [{
+      title: new URL(query).hostname,
+      url: query,
+      duration: null,
+      isLive: true,
+      source: SOURCE_LABELS.direct,
+      thumbnail: null,
+      uploader: null,
+      requestedBy,
+      direct: true,
+    }];
+  }
+}
+
+// ── Playback ──────────────────────────────────────────────
+
+function killProcesses(state) {
+  for (const child of state.processes) {
+    child.stoppedByBot = true;
+    child.kill('SIGKILL');
+  }
+  state.processes = [];
+}
+
+function createStream(state, track) {
+  const ffmpegArgs = ['-loglevel', 'error'];
+  let ytdlp = null;
+
+  if (track.direct) {
+    ffmpegArgs.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', track.url);
+  } else {
+    ytdlp = spawn(YTDLP_PATH, [
+      '--no-warnings', '--quiet', '--no-playlist', '-f', 'bestaudio/best', '-o', '-', track.url,
+    ]);
+    ffmpegArgs.push('-i', 'pipe:0');
+  }
+  ffmpegArgs.push('-vn', '-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1');
+
+  const ffmpeg = spawn(FFMPEG_PATH, ffmpegArgs);
+  if (ytdlp) {
+    ytdlp.stdout.pipe(ffmpeg.stdin);
+    ytdlp.stdout.on('error', () => {});
+    ffmpeg.stdin.on('error', () => {}); // pipe closed on skip: not an error
+    let errorText = '';
+    ytdlp.stderr.on('data', (data) => { errorText += data.toString(); });
+    ytdlp.on('close', (code) => {
+      if (code === 0 || ytdlp.stoppedByBot) return;
+      console.error('[music] yt-dlp failed:', errorText.trim().split('\n').pop());
+      const blocked = /sign in|not a bot|confirm/i.test(errorText);
+      state.textChannel.send(blocked
+        ? `⚠️ YouTube sedang menolak permintaan dari server untuk **${truncate(track.title, 80)}**. Coba lagi nanti, atau pakai \`sumber: SoundCloud\`.`
+        : `⚠️ **${truncate(track.title, 80)}** tidak bisa diputar, lanjut ke lagu berikutnya.`).catch(() => {});
+    });
+  }
+  ffmpeg.stderr.on('data', (data) => console.error('[music] ffmpeg:', data.toString().trim()));
+  ffmpeg.stdout.on('error', () => {});
+
+  state.processes = [ytdlp, ffmpeg].filter(Boolean);
+  return ffmpeg.stdout;
+}
+
+function controlsRow(state) {
+  const paused = state.player.state.status === AudioPlayerStatus.Paused;
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('music:pause').setEmoji(paused ? '▶️' : '⏸️').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('music:skip').setEmoji('⏭️').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('music:stop').setEmoji('⏹️').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('music:queue').setEmoji('📜').setStyle(ButtonStyle.Secondary),
+  );
+}
+
+function nowPlayingEmbed(state) {
+  const track = state.current;
+  const embed = new EmbedBuilder()
+    .setColor(MUSIC_COLOR)
+    .setAuthor({ name: '🎵 Sedang diputar' })
+    .setTitle(truncate(track.title, 250))
+    .setURL(track.url.startsWith('http') ? track.url : null)
+    .addFields(
+      { name: 'Durasi', value: formatDuration(track.duration), inline: true },
+      { name: 'Sumber', value: track.source, inline: true },
+      { name: 'Diminta oleh', value: `<@${track.requestedBy.id}>`, inline: true },
+    )
+    .setFooter({
+      text: `Volume ${state.volume}% • Ulang: ${{ off: 'mati', lagu: 'lagu ini', antrean: 'antrean' }[state.loop]} • ${state.queue.length} lagu di antrean`,
+    });
+  if (track.thumbnail) embed.setThumbnail(track.thumbnail);
+  return embed;
+}
+
+async function announceNowPlaying(state) {
+  const payload = {
+    embeds: [nowPlayingEmbed(state)],
+    components: [controlsRow(state)],
+    allowedMentions: { parse: [] },
+  };
+  // Remove the buttons from the previous "now playing" message
+  await state.nowPlayingMessage?.edit({ components: [] }).catch(() => {});
+  state.nowPlayingMessage = await state.textChannel.send(payload).catch(() => null);
+}
+
+function scheduleIdleLeave(state) {
+  clearTimeout(state.idleTimer);
+  state.idleTimer = setTimeout(() => {
+    if (!state.current) {
+      state.textChannel.send('👋 Antrean kosong, aku keluar dari voice dulu ya.').catch(() => {});
+      destroyState(state.guildId);
+    }
+  }, MUSIC_IDLE_LEAVE_MS);
+}
+
+async function playNext(state) {
+  if (state.destroyed) return;
+  killProcesses(state);
+
+  const previous = state.current;
+  if (state.current) {
+    if (state.loop === 'lagu') state.queue.unshift(state.current);
+    else if (state.loop === 'antrean') state.queue.push(state.current);
+  }
+
+  const next = state.queue.shift();
+  state.current = next ?? null;
+
+  if (!next) {
+    await state.nowPlayingMessage?.edit({ components: [] }).catch(() => {});
+    state.nowPlayingMessage = null;
+    await state.textChannel.send('✅ Antrean selesai. Tambah lagu lagi pakai `/musik putar`.').catch(() => {});
+    scheduleIdleLeave(state);
+    return;
+  }
+
+  clearTimeout(state.idleTimer);
+  try {
+    const resource = createAudioResource(createStream(state, next), {
+      inputType: StreamType.Raw,
+      inlineVolume: true,
+    });
+    resource.volume.setVolume(state.volume / 100);
+    state.resource = resource;
+    state.player.play(resource);
+    // Don't re-announce the same song every time it loops
+    if (next !== previous) await announceNowPlaying(state);
+  } catch (error) {
+    console.error('[music] play failed:', error.message);
+    await state.textChannel.send(`⚠️ Gagal memutar **${next.title}**, lanjut ke lagu berikutnya.`).catch(() => {});
+    state.current = null;
+    playNext(state);
+  }
+}
+
+function destroyState(guildId) {
+  const state = states.get(guildId);
+  if (!state) return;
+  state.destroyed = true;
+  states.delete(guildId);
+  clearTimeout(state.idleTimer);
+  clearTimeout(state.emptyTimer);
+  killProcesses(state);
+  state.player.stop(true);
+  state.nowPlayingMessage?.edit({ components: [] }).catch(() => {});
+  try {
+    state.connection.destroy();
+  } catch {
+    // already destroyed
+  }
+}
+
+async function getOrCreateState(interaction, voiceChannel) {
+  const existing = states.get(interaction.guildId);
+  if (existing) return existing;
+
+  const connection = joinVoiceChannel({
+    channelId: voiceChannel.id,
+    guildId: interaction.guildId,
+    adapterCreator: interaction.guild.voiceAdapterCreator,
+    selfDeaf: true,
+  });
+
+  try {
+    await entersState(connection, VoiceConnectionStatus.Ready, 20 * 1000);
+  } catch (error) {
+    connection.destroy();
+    throw new Error('Gagal masuk ke voice. Cek apakah aku punya izin Connect & Speak di channel itu.');
+  }
+
+  const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+  connection.subscribe(player);
+
+  const state = {
+    guildId: interaction.guildId,
+    connection,
+    player,
+    queue: [],
+    current: null,
+    resource: null,
+    volume: MUSIC_DEFAULT_VOLUME,
+    loop: 'off',
+    textChannel: interaction.channel,
+    processes: [],
+    nowPlayingMessage: null,
+    idleTimer: null,
+    emptyTimer: null,
+  };
+  states.set(interaction.guildId, state);
+
+  player.on(AudioPlayerStatus.Idle, (oldState) => {
+    if (oldState.status !== AudioPlayerStatus.Idle) playNext(state);
+  });
+  player.on('error', (error) => {
+    console.error('[music] player error:', error.message);
+    state.textChannel.send(`⚠️ Ada masalah saat memutar **${state.current?.title ?? 'lagu'}**, lanjut ke berikutnya.`).catch(() => {});
+  });
+
+  // Kicked or moved out: try to recover, otherwise clean up
+  connection.on(VoiceConnectionStatus.Disconnected, async () => {
+    try {
+      await Promise.race([
+        entersState(connection, VoiceConnectionStatus.Signalling, 5000),
+        entersState(connection, VoiceConnectionStatus.Connecting, 5000),
+      ]);
+    } catch {
+      destroyState(state.guildId);
+    }
+  });
+
+  return state;
+}
+
+// ── Command handling ──────────────────────────────────────
+
+function memberVoiceChannel(interaction) {
+  return interaction.member?.voice?.channel ?? null;
+}
+
+// Controls only work for people listening in the same voice channel
+async function requireSameChannel(interaction, state) {
+  if (!state) {
+    await interaction.reply({ content: 'Lagi tidak ada musik yang diputar.', flags: MessageFlags.Ephemeral });
+    return false;
+  }
+  if (memberVoiceChannel(interaction)?.id !== state.connection.joinConfig.channelId) {
+    await interaction.reply({
+      content: `Masuk ke <#${state.connection.joinConfig.channelId}> dulu untuk mengatur musik.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return false;
+  }
+  return true;
+}
+
+async function handlePlay(interaction, query, source = 'otomatis') {
+  const voiceChannel = memberVoiceChannel(interaction);
+  if (!voiceChannel) {
+    await interaction.reply({ content: 'Masuk ke voice channel dulu ya 🎧', flags: MessageFlags.Ephemeral });
+    return;
+  }
+
+  const existing = states.get(interaction.guildId);
+  if (existing && existing.connection.joinConfig.channelId !== voiceChannel.id) {
+    await interaction.reply({
+      content: `Aku lagi muter musik di <#${existing.connection.joinConfig.channelId}>. Gabung ke sana ya.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  const me = interaction.guild.members.me;
+  const perms = voiceChannel.permissionsFor(me);
+  if (!perms?.has([PermissionFlagsBits.Connect, PermissionFlagsBits.Speak])) {
+    await interaction.reply({
+      content: `Aku belum punya izin **Connect** dan **Speak** di ${voiceChannel}. Minta admin menambahkannya ke role bot ya.`,
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  await interaction.deferReply();
+
+  let tracks;
+  try {
+    tracks = await resolveTracks(query, source, interaction.user);
+  } catch (error) {
+    console.error('[music] resolve failed:', error.message);
+    await interaction.editReply(
+      error.message.startsWith('Untuk Spotify') ? error.message : 'Lagunya tidak ketemu atau tidak bisa diputar 😕 Coba judul lain atau link langsung.',
+    );
+    return;
+  }
+  if (!tracks.length) {
+    await interaction.editReply('Lagunya tidak ketemu 😕 Coba kata kunci lain.');
+    return;
+  }
+
+  let state;
+  try {
+    state = await getOrCreateState(interaction, voiceChannel);
+  } catch (error) {
+    await interaction.editReply(error.message);
+    return;
+  }
+
+  const room = MUSIC_MAX_QUEUE - state.queue.length;
+  const added = tracks.slice(0, Math.max(room, 0));
+  if (!added.length) {
+    await interaction.editReply(`Antrean penuh (maksimal ${MUSIC_MAX_QUEUE} lagu).`);
+    return;
+  }
+  state.queue.push(...added);
+  state.textChannel = interaction.channel;
+
+  const first = added[0];
+  await interaction.editReply({
+    content: added.length > 1
+      ? `📥 Menambahkan **${added.length} lagu** ke antrean.`
+      : `📥 Ditambahkan: **${truncate(first.title, 150)}** (${formatDuration(first.duration)}, ${first.source})`,
+    allowedMentions: { parse: [] },
+  });
+
+  if (!state.current) playNext(state);
+}
+
+function queueEmbed(state) {
+  const lines = state.queue
+    .slice(0, QUEUE_PAGE_SIZE)
+    .map((t, i) => `\`${i + 1}.\` ${truncate(t.title, 70)} · ${formatDuration(t.duration)}`);
+  const rest = state.queue.length - QUEUE_PAGE_SIZE;
+  if (rest > 0) lines.push(`…dan ${rest} lagu lainnya`);
+
+  return new EmbedBuilder()
+    .setColor(MUSIC_COLOR)
+    .setTitle('📜 Antrean musik')
+    .setDescription(
+      `**Sedang diputar:** ${state.current ? truncate(state.current.title, 100) : '-'}\n\n${lines.join('\n') || 'Antrean kosong.'}`,
+    );
+}
+
+async function handleMusik(interaction) {
+  const sub = interaction.options.getSubcommand();
+  const state = states.get(interaction.guildId);
+
+  if (sub === 'putar') {
+    return handlePlay(interaction, interaction.options.getString('lagu').trim(), interaction.options.getString('sumber') ?? 'otomatis');
+  }
+  if (sub === 'radio') {
+    const station = RADIO_STATIONS[interaction.options.getString('stasiun')];
+    return handlePlay(interaction, station.query, 'youtube');
+  }
+  if (sub === 'antrean') {
+    if (!state) {
+      await interaction.reply({ content: 'Antrean kosong.', flags: MessageFlags.Ephemeral });
+      return undefined;
+    }
+    await interaction.reply({ embeds: [queueEmbed(state)], allowedMentions: { parse: [] } });
+    return undefined;
+  }
+  if (sub === 'sekarang') {
+    if (!state?.current) {
+      await interaction.reply({ content: 'Lagi tidak ada musik yang diputar.', flags: MessageFlags.Ephemeral });
+      return undefined;
+    }
+    await interaction.reply({ embeds: [nowPlayingEmbed(state)], allowedMentions: { parse: [] } });
+    return undefined;
+  }
+
+  // Everything below controls playback: must be in the same voice channel
+  if (!(await requireSameChannel(interaction, state))) return undefined;
+  const who = getDisplayName(interaction.member, interaction.user);
+
+  switch (sub) {
+    case 'skip':
+      await interaction.reply(`⏭️ ${who} skip **${truncate(state.current?.title ?? 'lagu', 100)}**.`);
+      if (state.loop === 'lagu') state.current = null; // skipping a looped song moves on
+      state.player.stop(true);
+      break;
+    case 'stop':
+      await interaction.reply(`⏹️ ${who} menghentikan musik. Sampai jumpa! 👋`);
+      destroyState(interaction.guildId);
+      break;
+    case 'jeda':
+      state.player.pause();
+      await interaction.reply('⏸️ Musik dijeda. Lanjutkan pakai `/musik lanjut`.');
+      break;
+    case 'lanjut':
+      state.player.unpause();
+      await interaction.reply('▶️ Musik dilanjutkan.');
+      break;
+    case 'volume': {
+      state.volume = interaction.options.getInteger('persen');
+      state.resource?.volume?.setVolume(state.volume / 100);
+      await interaction.reply(`🔊 Volume diatur ke **${state.volume}%**.`);
+      break;
+    }
+    case 'ulang': {
+      state.loop = interaction.options.getString('mode');
+      const label = { off: 'dimatikan', lagu: 'lagu ini diulang terus', antrean: 'seluruh antrean diulang' }[state.loop];
+      await interaction.reply(`🔁 Mode ulang: **${label}**.`);
+      break;
+    }
+    case 'acak':
+      for (let i = state.queue.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.queue[i], state.queue[j]] = [state.queue[j], state.queue[i]];
+      }
+      await interaction.reply(`🔀 ${state.queue.length} lagu di antrean diacak.`);
+      break;
+    case 'hapus': {
+      const index = interaction.options.getInteger('nomor') - 1;
+      const [removed] = state.queue.splice(index, 1);
+      await interaction.reply(removed
+        ? { content: `🗑️ Dihapus dari antrean: **${truncate(removed.title, 100)}**`, allowedMentions: { parse: [] } }
+        : { content: 'Nomor itu tidak ada di antrean.', flags: MessageFlags.Ephemeral });
+      break;
+    }
+    default:
+      break;
+  }
+  return undefined;
+}
+
+// Buttons on the "now playing" message
+async function handleMusicButton(interaction) {
+  const action = interaction.customId.split(':')[1];
+  const state = states.get(interaction.guildId);
+
+  if (action === 'queue') {
+    await interaction.reply(state
+      ? { embeds: [queueEmbed(state)], flags: MessageFlags.Ephemeral }
+      : { content: 'Antrean kosong.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (!(await requireSameChannel(interaction, state))) return;
+
+  if (action === 'pause') {
+    if (state.player.state.status === AudioPlayerStatus.Paused) state.player.unpause();
+    else state.player.pause();
+    await interaction.update({ components: [controlsRow(state)] });
+  } else if (action === 'skip') {
+    await interaction.deferUpdate();
+    if (state.loop === 'lagu') state.current = null;
+    state.player.stop(true);
+  } else if (action === 'stop') {
+    await interaction.update({ components: [] });
+    await state.textChannel.send(`⏹️ ${getDisplayName(interaction.member, interaction.user)} menghentikan musik. 👋`).catch(() => {});
+    destroyState(interaction.guildId);
+  }
+}
+
+// Leave when everyone else has left the voice channel
+function handleVoiceStateUpdate(oldState, newState) {
+  const state = states.get(oldState.guild.id);
+  if (!state) return;
+
+  // The bot itself was disconnected
+  if (newState.id === newState.client.user.id && !newState.channelId) {
+    destroyState(state.guildId);
+    return;
+  }
+
+  const channel = oldState.guild.channels.cache.get(state.connection.joinConfig.channelId);
+  const listeners = channel?.members.filter((m) => !m.user.bot).size ?? 0;
+
+  if (listeners === 0 && !state.emptyTimer) {
+    state.emptyTimer = setTimeout(() => {
+      state.emptyTimer = null;
+      const stillEmpty = (channel?.members.filter((m) => !m.user.bot).size ?? 0) === 0;
+      if (stillEmpty) {
+        state.textChannel.send('👋 Tidak ada yang dengerin, aku keluar dari voice dulu ya.').catch(() => {});
+        destroyState(state.guildId);
+      }
+    }, MUSIC_EMPTY_LEAVE_MS);
+  } else if (listeners > 0 && state.emptyTimer) {
+    clearTimeout(state.emptyTimer);
+    state.emptyTimer = null;
+  }
+}
+
+module.exports = {
+  RADIO_CHOICES,
+  handleMusik,
+  handleMusicButton,
+  handleVoiceStateUpdate,
+  // exported for testing
+  resolveTracks,
+  formatDuration,
+};

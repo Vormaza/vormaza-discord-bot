@@ -3,8 +3,8 @@
 // Stats are saved to data/activity.json so a restart doesn't lose the week.
 const { EmbedBuilder, MessageFlags } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
-const { getDisplayName, getAuthorName, describeMessage } = require('../utils');
-const { getWibParts, discordTime } = require('../time');
+const { getDisplayName, getAuthorName, describeMessage, getRandomItem } = require('../utils');
+const { getWibParts, getWibDateKey, formatMonthKey, discordTime } = require('../time');
 const { generateText, logApiError, AIRefusalError } = require('../ai');
 const {
   YOIGAN_GUILD_ID,
@@ -13,7 +13,19 @@ const {
   ACTIVITY_MESSAGE_COOLDOWN_MS,
   VOICE_MINUTES_PER_POINT,
   ACTIVITY_EXCLUDED_CHANNEL_IDS,
+  WELCOME_BACK_AFTER_MS,
 } = require('../config');
+
+// Loaded lazily to avoid a circular require (achievements reads stats from this module)
+const checkAchievements = (...args) => require('./achievements').checkAchievements(...args);
+
+const WELCOME_BACK_MESSAGES = [
+  'Eh {user}, lama nggak kelihatan! Welcome back 👋',
+  'Welcome back {user}! Apa kabar nih?',
+  '{user} akhirnya muncul lagi 😄 Welcome back!',
+  'Wah {user} balik lagi! Kangen nih 👋',
+  'Welcome back, {user}! Banyak yang kelewat nih kayaknya 😄',
+];
 
 const DATA_FILE = 'activity.json';
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000; // Asia/Jakarta, UTC+7 (no daylight saving)
@@ -69,6 +81,51 @@ function getUserStats(weekKey, user, member) {
   return users[user.id];
 }
 
+// "2026-11" in WIB
+function getMonthKey(timestamp = Date.now()) {
+  return getWibDateKey(timestamp).slice(0, 7);
+}
+
+// Long-term stats next to the weekly ones: per month (Member of the Month) and all-time (achievements)
+function getLongTermStats(user, member) {
+  const name = getDisplayName(member, user);
+  data.allTime ??= {};
+  data.months ??= {};
+  const monthKey = getMonthKey();
+  data.months[monthKey] ??= { users: {} };
+
+  data.allTime[user.id] ??= { messages: 0, voiceMinutes: 0 };
+  data.months[monthKey].users[user.id] ??= { name, messages: 0, voiceMinutes: 0 };
+  data.months[monthKey].users[user.id].name = name;
+  return [data.allTime[user.id], data.months[monthKey].users[user.id]];
+}
+
+function addMessage(user, member, weekKey) {
+  getUserStats(weekKey, user, member).messages += 1;
+  for (const stats of getLongTermStats(user, member)) stats.messages += 1;
+}
+
+function addVoiceMinute(user, member, weekKey) {
+  getUserStats(weekKey, user, member).voiceMinutes += 1;
+  for (const stats of getLongTermStats(user, member)) stats.voiceMinutes += 1;
+}
+
+function getAllTimeStats(userId) {
+  return data.allTime?.[userId] ?? { messages: 0, voiceMinutes: 0 };
+}
+
+// Greets someone who chats again after a long time away (replies to their message)
+function maybeWelcomeBack(message, now) {
+  data.lastSeen ??= {};
+  const lastSeen = data.lastSeen[message.author.id];
+  data.lastSeen[message.author.id] = now;
+  if (!lastSeen || now - lastSeen < WELCOME_BACK_AFTER_MS) return;
+
+  const text = getRandomItem(WELCOME_BACK_MESSAGES).replace('{user}', `${message.author}`);
+  message.reply({ content: text, allowedMentions: { users: [message.author.id], repliedUser: false } })
+    .catch((error) => console.error('Error sending welcome back:', error.message));
+}
+
 function getScore(stats) {
   return stats.messages + Math.floor(stats.voiceMinutes / VOICE_MINUTES_PER_POINT);
 }
@@ -100,11 +157,14 @@ function trackMessage(message) {
   totals.hours[hour] = (totals.hours[hour] ?? 0) + 1;
   dirty = true;
 
+  maybeWelcomeBack(message, now);
+
   if (ACTIVITY_EXCLUDED_CHANNEL_IDS.includes(message.channelId)) return;
   if (now - (lastCountedMessage.get(message.author.id) ?? 0) < ACTIVITY_MESSAGE_COOLDOWN_MS) return;
   lastCountedMessage.set(message.author.id, now);
 
-  getUserStats(weekKey, message.author, message.member).messages += 1;
+  addMessage(message.author, message.member, weekKey);
+  checkAchievements(message.client, message.author, message.member);
 }
 
 // Every minute: +1 voice minute for each person in voice who is actually hanging out
@@ -122,9 +182,10 @@ function trackVoiceMinute(client) {
 
     for (const member of humans.values()) {
       if (member.voice.selfDeaf || member.voice.serverDeaf) continue;
-      getUserStats(weekKey, member.user, member).voiceMinutes += 1;
+      addVoiceMinute(member.user, member, weekKey);
       getWeek(weekKey).totals.voiceMinutes += 1;
       dirty = true;
+      checkAchievements(client, member.user, member);
     }
   }
 }
@@ -405,6 +466,7 @@ async function announceWeek(client, weekKey) {
           messages: entry.messages,
           voiceMinutes: entry.voiceMinutes,
         });
+        checkAchievements(client, winner.user, winner);
       }
     }
 
@@ -442,10 +504,91 @@ async function announceMissedWeek(client) {
   if (missed) await announceWeek(client, missed);
 }
 
+// ── Member of the Month (announced on the 1st, 00:00 WIB) ──
+
+function getMonthRanking(monthKey) {
+  const users = data.months?.[monthKey]?.users ?? {};
+  return Object.entries(users)
+    .map(([id, stats]) => ({ id, ...stats, score: getScore(stats) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || b.messages - a.messages);
+}
+
+async function announceMonth(client, monthKey) {
+  const ranking = getMonthRanking(monthKey);
+  const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
+  if (!ranking.length || !channel) {
+    console.log(`🗓️ Member of the Month ${monthKey}: nothing to announce`);
+    return;
+  }
+
+  let winner = null;
+  for (const entry of ranking) {
+    winner = await channel.guild.members.fetch(entry.id).catch(() => null);
+    if (winner) break;
+  }
+  if (!winner) return;
+
+  const medals = ['🥇', '🥈', '🥉'];
+  const leaderboard = ranking.slice(0, LEADERBOARD_SIZE).map((entry, i) => (
+    `${medals[i] ?? `**${i + 1}.**`} <@${entry.id}> — **${entry.score}** poin\n`
+    + `　💬 ${entry.messages} pesan • 🎙️ ${formatVoice(entry.voiceMinutes)} voice`
+  ));
+
+  const embed = new EmbedBuilder()
+    .setColor(0xe67e22)
+    .setTitle(`🗓️ Member of the Month — ${formatMonthKey(monthKey)}`)
+    .setDescription(leaderboard.join('\n'))
+    .setThumbnail(winner.displayAvatarURL())
+    .setFooter({ text: 'Skor sama seperti Member of the Week, dihitung sebulan penuh' });
+
+  await channel.send({
+    content: `🗓️ Selamat ${winner}, kamu **Member of the Month** bulan ${formatMonthKey(monthKey)}!`,
+    embeds: [embed],
+    allowedMentions: { users: [winner.id] },
+  });
+
+  const entry = ranking.find((e) => e.id === winner.id);
+  data.monthHistory ??= [];
+  data.monthHistory.push({ month: monthKey, userId: winner.id, score: entry.score });
+  console.log(`🗓️ Member of the Month ${monthKey}: ${winner.user.tag}`);
+}
+
+// Checks every minute whether a new month started (also catches up after downtime)
+async function checkNewMonth(client) {
+  const currentMonth = getMonthKey();
+  if (!data.lastCheckedMonth) {
+    data.lastCheckedMonth = currentMonth;
+    dirty = true;
+    return;
+  }
+  if (data.lastCheckedMonth === currentMonth) return;
+
+  const finishedMonth = data.lastCheckedMonth;
+  data.lastCheckedMonth = currentMonth;
+  dirty = true;
+  try {
+    await announceMonth(client, finishedMonth);
+  } catch (error) {
+    console.error('Error announcing Member of the Month:', error);
+  }
+
+  // Keep the last 3 months of monthly stats
+  const keep = Object.keys(data.months ?? {}).sort().slice(-3);
+  data.months = Object.fromEntries(keep.map((key) => [key, data.months[key]]));
+  await saveActivity();
+}
+
+function getMotmWins(userId) {
+  return (data.monthHistory ?? []).filter((h) => h.userId === userId).length;
+}
+
 async function startActivityTracking(client) {
   setInterval(() => trackVoiceMinute(client), TICK_MS);
   setInterval(saveActivity, TICK_MS);
+  setInterval(() => checkNewMonth(client), TICK_MS);
   scheduleNextAnnouncement(client);
+  await checkNewMonth(client);
   await announceMissedWeek(client);
 }
 
@@ -456,8 +599,11 @@ module.exports = {
   handleAktivitas,
   handleHallOfFame,
   getMotwStats,
+  getAllTimeStats,
+  getMotmWins,
   buildRecapEmbed,
   buildTopicsEmbed,
+  getMonthRanking,
   // exported for testing
   getWeekKey,
   getWeekStart,

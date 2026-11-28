@@ -33,6 +33,11 @@ module.exports = {
   // YoiGan! channels
   WELCOME_CHANNEL_ID: '475617095351009281', // #general (welcome, goodbye, weekly/monthly awards)
   RULES_CHANNEL_ID: '452508990425792512', // #rules (the bot reads it to answer questions)
+  FEEDBACK_CHANNEL_ID: '734743247204778006', // #feedback (/saran)
+  MOD_CHANNEL_ID: '1130830989359329290', // #mod (right-click → "Laporkan ke mod")
+
+  // "Welcome back" when someone chats again after being away this long
+  WELCOME_BACK_AFTER_MS: 30 * 24 * 60 * 60 * 1000,
   BUMP_CHANNEL_ID: '1182276020334768200', // #bump
   MINIGAMES_CHANNEL_ID: '1182279675192545340', // #minigames
 
@@ -43,6 +48,15 @@ module.exports = {
   // Chat memory: how many recent channel messages the bot reads as context
   CHAT_HISTORY_LIMIT: 20,
   CHAT_HISTORY_MAX_AGE_MS: 3 * 60 * 60 * 1000, // ignore messages older than 3 hours
+
+  // Music (/musik): yt-dlp fetches audio from YouTube, SoundCloud, etc. and ffmpeg decodes it
+  YTDLP_PATH: process.env.YTDLP_PATH || 'yt-dlp',
+  FFMPEG_PATH: process.env.FFMPEG_PATH || 'ffmpeg',
+  MUSIC_MAX_QUEUE: 100,
+  MUSIC_MAX_PLAYLIST: 50, // songs taken from one playlist link
+  MUSIC_DEFAULT_VOLUME: 50, // percent
+  MUSIC_IDLE_LEAVE_MS: 3 * 60 * 1000, // leave voice 3 minutes after the queue ends
+  MUSIC_EMPTY_LEAVE_MS: 60 * 1000, // leave voice 1 minute after everyone else left
 
   // Image understanding
   MAX_IMAGES: 4,

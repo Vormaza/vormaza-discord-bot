@@ -23,6 +23,7 @@ const { startReminders } = require('./src/features/reminders');
 const { startEvents } = require('./src/features/events');
 const { startCelebrations } = require('./src/features/celebrations');
 const { startGiveaways } = require('./src/features/giveaways');
+const { handleVoiceStateUpdate } = require('./src/features/music');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
 // Asking for it while it's off makes login fail, so only request it when it's enabled.
@@ -103,6 +104,7 @@ async function main() {
   client.on(Events.InteractionCreate, handleInteraction);
   client.on(Events.GuildMemberAdd, handleMemberJoin);
   client.on(Events.GuildMemberRemove, handleMemberLeave);
+  client.on(Events.VoiceStateUpdate, handleVoiceStateUpdate);
 
   // Save activity stats before the bot stops
   async function shutdown(signal) {

@@ -6,14 +6,21 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
-echo "==> Installing Node.js 22 and git"
+echo "==> Installing Node.js 22, git, and ffmpeg"
 sudo apt-get update -y
-sudo apt-get install -y ca-certificates curl git
+sudo apt-get install -y ca-certificates curl git ffmpeg
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
   sudo apt-get install -y nodejs
 fi
 node --version
+
+echo "==> Installing yt-dlp (music) with a daily self-update"
+sudo curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux
+sudo chmod +x /usr/local/bin/yt-dlp
+printf '#!/bin/sh\n/usr/local/bin/yt-dlp -U >/dev/null 2>&1\n' | sudo tee /etc/cron.daily/yt-dlp-update >/dev/null
+sudo chmod +x /etc/cron.daily/yt-dlp-update
+yt-dlp --version
 
 echo "==> Installing bot dependencies"
 cd "$APP_DIR"
