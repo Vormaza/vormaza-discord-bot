@@ -21,6 +21,8 @@ const FEEDS = [
   { name: 'Gamebrott', url: 'https://gamebrott.com/feed/' },
   { name: 'JagatPlay', url: 'https://jagatplay.com/feed/' },
   { name: 'Gamedaim', url: 'https://gamedaim.com/feed/' },
+  // Often reports leaks and rumors; those go to the rumor section
+  { name: 'VGC', url: 'https://www.videogameschronicle.com/feed/' },
 ];
 // Leaks and rumors (need REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET in .env; skipped otherwise)
 const SUBREDDITS = ['GamingLeaksAndRumours', 'LeaksAndRumors'];
@@ -185,7 +187,9 @@ TUGAS:
 - Dari daftar artikel bernomor (kind "news"), pilih 6-8 berita paling penting atau paling menarik buat gamer Indonesia
   (rilis besar, update game populer, pengumuman, diskon/event besar, berita industri penting). Hindari duplikat topik yang sama dari beberapa sumber: pilih satu.
 - Fokus ke GAME. Film/series hanya kalau itu adaptasi dari game (misalnya serial Persona, film Mario). Lewati berita film/TV lainnya.
-- Dari daftar kind "rumor" (bocoran/rumor dari Reddit), pilih maksimal 4 yang paling ramai dan menarik. Tulis jelas bahwa ini belum pasti.
+- "rumors": maksimal 4 bocoran/rumor yang paling ramai dan menarik. Ambil dari kind "rumor" (Reddit) DAN dari artikel kind "news"
+  yang isinya bocoran, rumor, laporan orang dalam, atau "reportedly" (bukan pengumuman resmi). Tulis jelas bahwa ini belum pasti.
+  Artikel yang masuk "rumors" jangan dimasukkan juga ke "news", dan pengumuman resmi jangan dimasukkan ke "rumors".
 - "headline": judul singkat Bahasa Indonesia. "summary": 1-2 kalimat santai. Jangan mengarang di luar isi artikel.
 - "intro": 1 kalimat pembuka santai.
 - JANGAN pilih atau sebut: link/cara download build bocoran, bajakan, torrent, crack; konten dewasa; spoiler cerita film/game (lewati yang isinya spoiler).
@@ -216,20 +220,23 @@ async function buildDigest() {
     return item ? `**${truncate(entry.headline, 120)}**\n${truncate(entry.summary, 300)} [${item.source}](${item.link})` : null;
   };
   const newsLines = (result.news ?? []).map(line).filter(Boolean);
-  const rumorLines = (result.rumors ?? []).filter((e) => list[e.index]?.kind === 'rumor').map(line).filter(Boolean);
+  const newsIndexes = new Set((result.news ?? []).map((e) => e.index));
+  const rumorEntries = (result.rumors ?? []).filter((e) => list[e.index] && !newsIndexes.has(e.index)).slice(0, 4);
+  const rumorLines = rumorEntries.map(line).filter(Boolean);
+  const rumorSources = [...new Set(rumorEntries.map((e) => (list[e.index].kind === 'rumor' ? 'Reddit' : list[e.index].source)))];
   if (!newsLines.length) return null;
 
   const embeds = [new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('🗞️ Berita Game Minggu Ini')
     .setDescription(truncate(`${result.intro}\n\n${newsLines.join('\n\n')}`, 4000))
-    .setFooter({ text: `Sumber: ${[...new Set(news.map((n) => n.source))].slice(0, 9).join(', ')}` })];
+    .setFooter({ text: `Sumber: ${[...new Set(news.map((n) => n.source))].join(', ')}` })];
   if (rumorLines.length) {
     embeds.push(new EmbedBuilder()
       .setColor(0x9b59b6)
       .setTitle('🔮 Bocoran & Rumor (belum pasti)')
       .setDescription(truncate(rumorLines.join('\n\n'), 4000))
-      .setFooter({ text: 'Dari Reddit. Anggap sebagai rumor sampai ada pengumuman resmi.' }));
+      .setFooter({ text: `Dari ${rumorSources.join(', ')}. Anggap sebagai rumor sampai ada pengumuman resmi.` }));
   }
   return embeds;
 }
