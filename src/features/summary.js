@@ -7,7 +7,7 @@ const DEFAULT_MESSAGE_COUNT = 50;
 const COOLDOWN_MS = 60 * 1000; // per channel
 const MIN_MESSAGES = 3;
 
-const SUMMARY_SYSTEM_PROMPT = `Kamu merangkum obrolan Discord di server komunitas YoiGan!.
+const SUMMARY_SYSTEM_PROMPT = `Kamu merangkum obrolan Discord di sebuah server komunitas Indonesia.
 - Tulis rangkuman dalam bahasa yang paling banyak dipakai di obrolan (default Bahasa Indonesia), gaya santai.
 - Buat 3-8 poin bullet (pakai "- "), urut sesuai alur obrolan. Sebut nama orang kalau relevan.
 - Rangkum hanya yang benar-benar ada di obrolan, jangan mengarang.

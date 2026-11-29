@@ -1,13 +1,14 @@
-// Server knowledge for the AI chat: rules (#rules), self-roles (Channels & Roles menu),
-// and public channels with their topics. Refreshed every few hours.
+// Server knowledge for the AI chat, per server: rules (the server's rules channel), self-roles
+// (Channels & Roles menu), and channels with their topics. Refreshed every few hours.
+// Each server only ever gets its own info.
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
-const { YOIGAN_GUILD_ID, RULES_CHANNEL_ID } = require('../config');
+const { getGuildChannel } = require('../guildSettings');
 const { truncate } = require('../utils');
 
 const REFRESH_MS = 6 * 60 * 60 * 1000;
 const MAX_RULES_CHARS = 5000;
 
-let serverInfo = '';
+const serverInfoByGuild = new Map(); // guildId -> text
 
 // Discord markup -> plain text the AI can read
 function cleanText(text) {
@@ -21,8 +22,8 @@ function cleanText(text) {
     .trim();
 }
 
-async function readRules(client) {
-  const channel = await client.channels.fetch(RULES_CHANNEL_ID).catch(() => null);
+async function readRules(client, guildId) {
+  const channel = getGuildChannel(client, guildId, 'rulesChannelId');
   if (!channel?.isTextBased()) return '';
 
   const messages = await channel.messages.fetch({ limit: 20 });
@@ -57,14 +58,20 @@ async function readSelfRoles(guild) {
   }
 }
 
-// Channels everyone can see, grouped by category, with their topics
-function listPublicChannels(guild) {
+// Channels members can see: the public ones, or (in a server with no public channels, like a small
+// private one) the ones the bot can see. Only this server's channels.
+function visibleChannels(guild, types) {
   const everyone = guild.roles.everyone;
-  const isPublic = (channel) => channel.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel);
+  const me = guild.members.me;
+  const all = [...guild.channels.cache.values()].filter((c) => types.includes(c.type));
+  const isPublic = (c) => c.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel);
+  const publicOnes = all.filter(isPublic);
+  return publicOnes.length ? publicOnes : all.filter((c) => me && c.permissionsFor(me)?.has(PermissionFlagsBits.ViewChannel));
+}
 
-  const channels = [...guild.channels.cache.values()]
-    .filter((c) => [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildVoice].includes(c.type))
-    .filter(isPublic)
+// Channels grouped by category, with their topics
+function listPublicChannels(guild) {
+  const channels = visibleChannels(guild, [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildVoice])
     .sort((a, b) => (a.parent?.rawPosition ?? -1) - (b.parent?.rawPosition ?? -1) || a.rawPosition - b.rawPosition);
 
   const lines = [];
@@ -83,23 +90,24 @@ function listPublicChannels(guild) {
   return lines.join('\n');
 }
 
-async function refreshServerInfo(client) {
-  const guild = client.guilds.cache.get(YOIGAN_GUILD_ID);
-  if (!guild) return;
-
+async function refreshGuildInfo(client, guild) {
   try {
-    const [rules, selfRoles] = await Promise.all([readRules(client), readSelfRoles(guild)]);
+    const [rules, selfRoles] = await Promise.all([readRules(client, guild.id), readSelfRoles(guild)]);
     const sections = [
-      rules && `RULES (dari #rules):\n${rules}`,
+      `NAMA SERVER: ${guild.name}`,
+      rules && `RULES (dari channel rules):\n${rules}`,
       selfRoles && `SELF-ROLES (diambil sendiri lewat menu "Channels & Roles": klik nama server di kiri atas → Channels & Roles):\n${selfRoles}`,
-      `CHANNEL PUBLIK:\n${listPublicChannels(guild)}`,
+      `CHANNEL:\n${listPublicChannels(guild)}`,
     ].filter(Boolean);
-
-    serverInfo = sections.join('\n\n');
-    console.log(`📚 Server info loaded (${serverInfo.length} chars)`);
+    serverInfoByGuild.set(guild.id, sections.join('\n\n'));
   } catch (error) {
     console.error('Error loading server info:', error.message);
   }
+}
+
+async function refreshServerInfo(client) {
+  for (const guild of client.guilds.cache.values()) await refreshGuildInfo(client, guild);
+  console.log(`📚 Server info loaded for ${serverInfoByGuild.size} server(s)`);
 }
 
 const LINKABLE_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildVoice];
@@ -110,11 +118,8 @@ const channelKey = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 // Only public channels, and only names that match exactly one channel.
 function linkChannelNames(text, guild) {
   if (!guild || !text.includes('#')) return text;
-  const everyone = guild.roles.everyone;
   const byKey = new Map();
-  for (const channel of guild.channels.cache.values()) {
-    if (!LINKABLE_TYPES.includes(channel.type)) continue;
-    if (!channel.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel)) continue;
+  for (const channel of visibleChannels(guild, LINKABLE_TYPES)) {
     const key = channelKey(channel.name);
     if (key) byKey.set(key, byKey.has(key) ? null : channel); // null = ambiguous
   }
@@ -130,7 +135,7 @@ function linkChannelNames(text, guild) {
 }
 
 function getServerInfo(guildId) {
-  return guildId === YOIGAN_GUILD_ID ? serverInfo : '';
+  return serverInfoByGuild.get(guildId) ?? '';
 }
 
 async function startServerInfo(client) {

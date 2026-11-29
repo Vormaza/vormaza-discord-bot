@@ -115,6 +115,7 @@ Command names are in Indonesian, since that's the server's main language.
 | `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |
 | `/sambungkata` | Word chain minigame |
 | `/confess kirim \| cek` | Anonymous confession, look up a sender *(admin)* |
+| `/pengaturan lihat \| channel \| role` | Choose the channels and roles the bot uses *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |
@@ -180,6 +181,8 @@ bash deploy/setup.sh    # installs Node.js, FFmpeg, yt-dlp (auto-updated daily),
 | View logs | `journalctl -u chatvm -f` |
 | Update to the latest version | `bash deploy/update.sh` |
 | Restart | `sudo systemctl restart chatvm` |
+
+Every server keeps its own data in `data/guilds/<server id>/`: stats, badges, scores, birthdays, and the AI's server knowledge are never shared between servers. Channels for announcements, reports, and minigames are set per server with `/pengaturan` (YoiGan's defaults live in [`src/config.js`](src/config.js)).
 
 > [!IMPORTANT]
 > The `data/` folder holds activity stats, birthdays, scores, badges, streaks, suggestions, AFK statuses, events, reminders, and giveaways. Keep it on persistent storage. It is intentionally excluded from Git.

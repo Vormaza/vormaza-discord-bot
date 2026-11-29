@@ -55,11 +55,24 @@ function reportProblem(key, text) {
 
 // ── Backups ───────────────────────────────────────────────
 
-// All data/*.json files in one gzip'd JSON: { createdAt, files: { "activity.json": {...}, ... } }
+// Data files in one gzip'd JSON: { createdAt, files: { "reminders.json": {...}, "guilds/<id>/activity.json": {...} } }
+// (shared files in data/ plus every server's folder in data/guilds/)
+function listDataFiles() {
+  const names = fs.readdirSync(DATA_DIR).filter((name) => name.endsWith('.json'));
+  const guildsDir = path.join(DATA_DIR, 'guilds');
+  if (fs.existsSync(guildsDir)) {
+    for (const guildId of fs.readdirSync(guildsDir).filter((d) => /^\d+$/.test(d))) {
+      for (const name of fs.readdirSync(path.join(guildsDir, guildId)).filter((n) => n.endsWith('.json'))) {
+        names.push(`guilds/${guildId}/${name}`);
+      }
+    }
+  }
+  return names;
+}
+
 function createBackup() {
   const files = {};
-  for (const name of fs.readdirSync(DATA_DIR)) {
-    if (!name.endsWith('.json')) continue;
+  for (const name of listDataFiles()) {
     try {
       files[name] = JSON.parse(fs.readFileSync(path.join(DATA_DIR, name), 'utf8'));
     } catch (error) {

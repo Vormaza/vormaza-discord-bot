@@ -1,11 +1,10 @@
-// /sambungkata: word chain in #minigames. Each word must start with the last syllable of the
+// /sambungkata: word chain in the server's minigame channel. Each word must start with the last syllable of the
 // previous one (makan → kantor → toko → ...). Words are checked against a list of Indonesian
 // root words (Sastrawi, MIT license). Nobody answers within the time limit → the last player wins.
 // Playing a word nothing can follow ("kata mati") wins on the spot. No AI involved.
 const fs = require('node:fs');
 const path = require('node:path');
 const { EmbedBuilder, MessageFlags } = require('discord.js');
-const { MINIGAMES_CHANNEL_ID } = require('../config');
 const { getRandomItem, getDisplayName } = require('../utils');
 
 const TURN_MS = 30 * 1000;
@@ -63,11 +62,8 @@ function pickOpeningWord() {
 }
 
 // Called from games.js (shares its one-game-per-channel lock)
-async function startSambungKata(interaction, { claimChannel, releaseChannel }) {
-  if (interaction.channelId !== MINIGAMES_CHANNEL_ID) {
-    await interaction.reply({ content: `Sambung kata cuma bisa dimainkan di <#${MINIGAMES_CHANNEL_ID}> ya.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
+async function startSambungKata(interaction, { claimChannel, releaseChannel, checkMinigameChannel }) {
+  if (!(await checkMinigameChannel(interaction))) return;
 
   const word = pickOpeningWord();
   const game = {

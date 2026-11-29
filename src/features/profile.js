@@ -1,7 +1,6 @@
 // /profil: a member card (PNG image) built from data the bot already keeps.
 // Falls back to an embed if the image can't be drawn.
 const { AttachmentBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
-const { YOIGAN_GUILD_ID } = require('../config');
 const { getDisplayName } = require('../utils');
 const { getWibParts, discordTime } = require('../time');
 const { getMotwStats, getAllTimeStats, getRanking, getWeekKey } = require('./activity');
@@ -32,12 +31,12 @@ function formatJoinDate(timestamp) {
 async function buildCardImage(user, member, guildId) {
   // Loaded lazily so a missing canvas binary only disables the image, not the whole bot
   const { renderProfileCard } = require('./profileCard');
-  const allTime = getAllTimeStats(user.id);
-  const motw = getMotwStats(user.id);
-  const games = getMinigameStats(user.id);
-  const streaks = getStreakStats(user.id);
-  const topScore = getRanking(getWeekKey())[0]?.score ?? 0;
-  const birthday = getBirthdayText(user.id);
+  const allTime = getAllTimeStats(guildId, user.id);
+  const motw = getMotwStats(guildId, user.id);
+  const games = getMinigameStats(guildId, user.id);
+  const streaks = getStreakStats(guildId, user.id);
+  const topScore = getRanking(guildId, getWeekKey())[0]?.score ?? 0;
+  const birthday = getBirthdayText(guildId, user.id);
 
   const joined = member.joinedTimestamp
     ? `Gabung ${formatJoinDate(member.joinedTimestamp)} • ${formatMembership(member.joinedTimestamp)}`
@@ -62,18 +61,19 @@ async function buildCardImage(user, member, guildId) {
         : 'Minggu ini: belum masuk peringkat',
       ratio: topScore ? motw.weekScore / topScore : 0,
     },
-    badges: getEarnedBadges(user.id).map(({ achievement, tier }) => ({ name: achievement.name, tier })),
+    serverName: member.guild.name,
+    badges: getEarnedBadges(guildId, user.id).map(({ achievement, tier }) => ({ name: achievement.name, tier })),
   });
   return new AttachmentBuilder(png, { name: 'profil.png' });
 }
 
 // The previous text-only card, used if drawing the image fails
 function buildCardEmbed(user, member, guildId) {
-  const badges = getBadgeSummary(user.id);
-  const motw = getMotwStats(user.id);
-  const games = getMinigameStats(user.id);
-  const birthday = getBirthdayText(user.id);
-  const streaks = getStreakStats(user.id);
+  const badges = getBadgeSummary(guildId, user.id);
+  const motw = getMotwStats(guildId, user.id);
+  const games = getMinigameStats(guildId, user.id);
+  const birthday = getBirthdayText(guildId, user.id);
+  const streaks = getStreakStats(guildId, user.id);
 
   const weekLine = motw.weekRank
     ? `#${motw.weekRank} dari ${motw.weekRankedCount} • ${motw.weekScore} poin`
@@ -85,7 +85,7 @@ function buildCardEmbed(user, member, guildId) {
     .setThumbnail(member.displayAvatarURL({ size: 256 }))
     .addFields(
       {
-        name: '📅 Gabung YoiGan',
+        name: '📅 Gabung server',
         value: member.joinedTimestamp
           ? `${discordTime(member.joinedTimestamp, 'D')}\n${formatMembership(member.joinedTimestamp)}`
           : 'Tidak diketahui',
@@ -111,11 +111,6 @@ function buildCardEmbed(user, member, guildId) {
 }
 
 async function handleProfil(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Profil cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return;
-  }
-
   const user = interaction.options.getUser('member') ?? interaction.user;
   const member = interaction.options.getMember('member') ?? (user.id === interaction.user.id ? interaction.member : null);
   if (!member) {

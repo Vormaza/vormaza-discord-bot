@@ -1,9 +1,9 @@
 // Achievements (lencana): earned automatically from chat, voice, awards, and minigames.
-// New badges are announced in #general; all badges show in /lencana and /profil.
-// Earned badges are saved to data/achievements.json.
+// New badges are announced in the server's general channel; all badges show in /lencana and /profil.
+// Badges are per server (data/guilds/<id>/achievements.json): what you earn in one server stays there.
 const { EmbedBuilder, MessageFlags } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { YOIGAN_GUILD_ID, WELCOME_CHANNEL_ID } = require('../config');
+const { createGuildStore } = require('../storage');
+const { getGuildChannel } = require('../guildSettings');
 const { getDisplayName } = require('../utils');
 const { getWibParts } = require('../time');
 
@@ -25,27 +25,27 @@ const ACHIEVEMENTS = [
   { id: 'daily', emoji: '📅', name: 'Absen Rajin', tiers: [7, 30, 100], stat: (s) => s.dailyBest, format: (n) => `streak ${n} hari` },
   { id: 'weekly', emoji: '📆', name: 'Langganan Mingguan', tiers: [4, 12, 52], stat: (s) => s.weeklyBest, format: (n) => `streak ${n} minggu` },
   // Not announced: it comes from join dates, so many members would get it at once
-  { id: 'loyal', emoji: '🎂', name: 'Setia di YoiGan', tiers: [1, 3, 5], stat: (s) => s.years, format: (n) => `${n} tahun`, silent: true },
+  { id: 'loyal', emoji: '🎂', name: 'Member Setia', tiers: [1, 3, 5], stat: (s) => s.years, format: (n) => `${n} tahun`, silent: true },
 ];
 
-const data = loadJson(DATA_FILE, { earned: {} }); // userId -> ["chat:0", "voice:1", ...]
-let saveTimer = null;
+const store = createGuildStore(DATA_FILE, () => ({ earned: {} })); // earned: userId -> ["chat:0", "voice:1", ...]
+const saveTimers = new Map(); // guildId -> timer
 
-function scheduleSave() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(() => {
-    saveTimer = null;
-    saveJson(DATA_FILE, data).catch((error) => console.error('Error saving achievements:', error.message));
-  }, 5000);
+function scheduleSave(guildId) {
+  if (saveTimers.has(guildId)) return;
+  saveTimers.set(guildId, setTimeout(() => {
+    saveTimers.delete(guildId);
+    store.save(guildId).catch((error) => console.error('Error saving achievements:', error.message));
+  }, 5000));
 }
 
-function getStats(userId, member) {
+function getStats(guildId, userId, member) {
   // Required here (not at the top) to avoid circular requires
   const activity = require('./activity');
   const games = require('./games');
-  const allTime = activity.getAllTimeStats(userId);
-  const minigames = games.getMinigameStats(userId);
-  const streaks = require('./streaks').getStreakStats(userId);
+  const allTime = activity.getAllTimeStats(guildId, userId);
+  const minigames = games.getMinigameStats(guildId, userId);
+  const streaks = require('./streaks').getStreakStats(guildId, userId);
 
   let years = 0;
   if (member?.joinedTimestamp) {
@@ -57,8 +57,8 @@ function getStats(userId, member) {
   return {
     messages: allTime.messages,
     voiceMinutes: allTime.voiceMinutes,
-    motwWins: activity.getMotwStats(userId).wins,
-    motmWins: activity.getMotmWins(userId),
+    motwWins: activity.getMotwStats(guildId, userId).wins,
+    motmWins: activity.getMotmWins(guildId, userId),
     minigamePoints: minigames.allTimePoints,
     championships: minigames.championships,
     dailyBest: streaks.dailyBest,
@@ -77,12 +77,14 @@ function badgeLabel(achievement, tier) {
   return `${TIER_EMOJI[tier]} ${achievement.emoji} ${achievement.name} (${TIER_NAMES[tier]})`;
 }
 
-// Awards any new badges. Called after activity changes; cheap enough to run often.
+// Awards any new badges in the member's server. Called after activity changes; cheap enough to run often.
 function checkAchievements(client, user, member) {
   if (!user || user.bot) return;
-  if (member?.guild && member.guild.id !== YOIGAN_GUILD_ID) return;
+  const guildId = member?.guild?.id;
+  if (!guildId) return;
 
-  const stats = getStats(user.id, member);
+  const data = store.get(guildId);
+  const stats = getStats(guildId, user.id, member);
   const earned = new Set(data.earned[user.id] ?? []);
   const fresh = [];
 
@@ -98,10 +100,10 @@ function checkAchievements(client, user, member) {
 
   if (earned.size === (data.earned[user.id]?.length ?? 0)) return;
   data.earned[user.id] = [...earned];
-  scheduleSave();
+  scheduleSave(guildId);
 
   if (!fresh.length) return;
-  const channel = client.channels.cache.get(WELCOME_CHANNEL_ID);
+  const channel = getGuildChannel(client, guildId, 'generalChannelId');
   const lines = fresh.map(({ achievement, tier }) => (
     `**${badgeLabel(achievement, tier)}**: ${achievement.format(achievement.tiers[tier])}`
   ));
@@ -112,8 +114,8 @@ function checkAchievements(client, user, member) {
 }
 
 // "🥇💬 🥈🎙️" for /profil
-function getBadgeSummary(userId) {
-  const earned = new Set(data.earned[userId] ?? []);
+function getBadgeSummary(guildId, userId) {
+  const earned = new Set(store.get(guildId).earned[userId] ?? []);
   return ACHIEVEMENTS
     .map((a) => {
       const best = [2, 1, 0].find((t) => earned.has(`${a.id}:${t}`));
@@ -124,15 +126,14 @@ function getBadgeSummary(userId) {
 }
 
 async function handleLencana(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Lencana cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return;
-  }
-
   const user = interaction.options.getUser('member') ?? interaction.user;
   const member = interaction.options.getMember('member') ?? (user.id === interaction.user.id ? interaction.member : null);
+  if (!member) {
+    await interaction.reply({ content: 'Member itu tidak ada di server ini.', flags: MessageFlags.Ephemeral });
+    return;
+  }
   checkAchievements(interaction.client, user, member); // catch up before showing
-  const stats = getStats(user.id, member);
+  const stats = getStats(interaction.guildId, user.id, member);
 
   const lines = ACHIEVEMENTS.map((a) => {
     const value = a.stat(stats);
@@ -147,14 +148,14 @@ async function handleLencana(interaction) {
     .setColor(0xf1c40f)
     .setAuthor({ name: `Lencana ${getDisplayName(member, user)}`, iconURL: user.displayAvatarURL() })
     .setDescription(lines.join('\n'))
-    .setFooter({ text: 'Pesan dan voice dihitung sejak fitur lencana aktif (28 Nov 2026)' });
+    .setFooter({ text: 'Lencana dihitung per server • pesan dan voice dicatat sejak fitur ini aktif' });
 
   await interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
 // Best tier per achievement, for the profile card: [{ achievement, tier }]
-function getEarnedBadges(userId) {
-  const earned = new Set(data.earned[userId] ?? []);
+function getEarnedBadges(guildId, userId) {
+  const earned = new Set(store.get(guildId).earned[userId] ?? []);
   return ACHIEVEMENTS
     .map((achievement) => ({ achievement, tier: [2, 1, 0].find((t) => earned.has(`${achievement.id}:${t}`)) }))
     .filter((b) => b.tier !== undefined);

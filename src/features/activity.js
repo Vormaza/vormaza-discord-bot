@@ -1,20 +1,14 @@
-// Member of the Week: tracks chat + voice activity in YoiGan! and announces the most
-// active member in #general every Monday 00:00 WIB (the moment Sunday turns into Monday).
-// Stats are saved to data/activity.json so a restart doesn't lose the week.
-const { EmbedBuilder, MessageFlags } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
+// Member of the Week: tracks chat + voice activity per server and announces the most active
+// member in the server's general channel every Monday 00:00 WIB (when Sunday turns into Monday).
+// Also Member of the Month, monthly/yearly totals (reports, Wrapped), and "welcome back".
+// Every server has its own data in data/guilds/<id>/activity.json; nothing is shared between servers.
+const { EmbedBuilder } = require('discord.js');
+const { createGuildStore } = require('../storage');
+const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
 const { getDisplayName, getAuthorName, describeMessage, getRandomItem } = require('../utils');
 const { getWibParts, getWibDateKey, formatMonthKey, discordTime } = require('../time');
 const { generateText, logApiError, AIRefusalError } = require('../ai');
-const {
-  YOIGAN_GUILD_ID,
-  WELCOME_CHANNEL_ID,
-  MOTW_ROLE_ID,
-  ACTIVITY_MESSAGE_COOLDOWN_MS,
-  VOICE_MINUTES_PER_POINT,
-  ACTIVITY_EXCLUDED_CHANNEL_IDS,
-  WELCOME_BACK_AFTER_MS,
-} = require('../config');
+const { ACTIVITY_MESSAGE_COOLDOWN_MS, VOICE_MINUTES_PER_POINT, WELCOME_BACK_AFTER_MS } = require('../config');
 
 // Loaded lazily to avoid a circular require (achievements reads stats from this module)
 const checkAchievements = (...args) => require('./achievements').checkAchievements(...args);
@@ -27,17 +21,18 @@ const WELCOME_BACK_MESSAGES = [
   'Welcome back, {user}! Banyak yang kelewat nih kayaknya 😄',
 ];
 
-const DATA_FILE = 'activity.json';
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000; // Asia/Jakarta, UTC+7 (no daylight saving)
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const TICK_MS = 60 * 1000;
 const WEEKS_TO_KEEP = 5;
 const LEADERBOARD_SIZE = 5;
 
-let data = loadJson(DATA_FILE, { weeks: {}, lastAnnouncedWeek: null });
-let dirty = false;
-let announcing = false;
-const lastCountedMessage = new Map(); // userId -> timestamp
+const store = createGuildStore('activity.json', () => ({ weeks: {}, lastAnnouncedWeek: null }));
+const dirtyGuilds = new Set();
+const announcing = new Set(); // guildIds
+const lastCountedMessage = new Map(); // `${guildId}:${userId}` -> timestamp
+
+const markDirty = (guildId) => dirtyGuilds.add(guildId);
 
 // ── Weeks (Monday 00:00 WIB → Sunday 23:59 WIB) ───────────
 
@@ -65,29 +60,29 @@ function formatWeekPeriod(weekKey) {
   return `${format(start)} – ${format(start + 6 * 24 * 60 * 60 * 1000, true)}`;
 }
 
-// ── Stats ─────────────────────────────────────────────────
-
-// A week's data: per-user stats + server-wide totals for the weekly recap
-function getWeek(weekKey) {
-  data.weeks[weekKey] ??= { users: {} };
-  data.weeks[weekKey].totals ??= { messages: 0, voiceMinutes: 0, channels: {}, hours: {} };
-  return data.weeks[weekKey];
-}
-
-function getUserStats(weekKey, user, member) {
-  const { users } = getWeek(weekKey);
-  users[user.id] ??= { name: '', messages: 0, voiceMinutes: 0 };
-  users[user.id].name = getDisplayName(member, user);
-  return users[user.id];
-}
-
 // "2026-11" in WIB
 function getMonthKey(timestamp = Date.now()) {
   return getWibDateKey(timestamp).slice(0, 7);
 }
 
+// ── Stats (all per server) ────────────────────────────────
+
+// A week's data: per-user stats + server-wide totals for the weekly recap
+function getWeek(data, weekKey) {
+  data.weeks[weekKey] ??= { users: {} };
+  data.weeks[weekKey].totals ??= { messages: 0, voiceMinutes: 0, channels: {}, hours: {} };
+  return data.weeks[weekKey];
+}
+
+function getUserStats(data, weekKey, user, member) {
+  const { users } = getWeek(data, weekKey);
+  users[user.id] ??= { name: '', messages: 0, voiceMinutes: 0 };
+  users[user.id].name = getDisplayName(member, user);
+  return users[user.id];
+}
+
 // Long-term stats next to the weekly ones: per month (Member of the Month) and all-time (achievements)
-function getLongTermStats(user, member) {
+function getLongTermStats(data, user, member) {
   const name = getDisplayName(member, user);
   data.allTime ??= {};
   data.months ??= {};
@@ -103,22 +98,22 @@ function getLongTermStats(user, member) {
 // Server-wide totals per month (monthly report) and per year (Wrapped)
 const emptyTotals = () => ({ messages: 0, voiceMinutes: 0, joins: 0, leaves: 0, channels: {}, hours: {} });
 
-function getMonthTotals(monthKey = getMonthKey()) {
+function getMonthTotals(data, monthKey = getMonthKey()) {
   data.months ??= {};
   data.months[monthKey] ??= { users: {} };
   data.months[monthKey].totals ??= emptyTotals();
   return data.months[monthKey].totals;
 }
 
-function getYear(year = getMonthKey().slice(0, 4)) {
+function getYear(data, year = getMonthKey().slice(0, 4)) {
   data.years ??= {};
   data.years[year] ??= { users: {}, totals: emptyTotals(), songs: {}, userSongs: {} };
   return data.years[year];
 }
 
 // Per-user yearly stats, with a per-month breakdown to find someone's most active month
-function getYearUser(user, member) {
-  const year = getYear();
+function getYearUser(data, user, member) {
+  const year = getYear(data);
   const entry = year.users[user.id] ??= { name: '', messages: 0, voiceMinutes: 0, months: {} };
   entry.name = getDisplayName(member, user);
   const month = getMonthKey().slice(5);
@@ -126,47 +121,49 @@ function getYearUser(user, member) {
   return entry;
 }
 
-function addMessage(user, member, weekKey) {
-  getUserStats(weekKey, user, member).messages += 1;
-  for (const stats of getLongTermStats(user, member)) stats.messages += 1;
-  const yearUser = getYearUser(user, member);
+function addMessage(data, user, member, weekKey) {
+  getUserStats(data, weekKey, user, member).messages += 1;
+  for (const stats of getLongTermStats(data, user, member)) stats.messages += 1;
+  const yearUser = getYearUser(data, user, member);
   yearUser.messages += 1;
   yearUser.months[getMonthKey().slice(5)].messages += 1;
 }
 
-function addVoiceMinute(user, member, weekKey) {
-  getUserStats(weekKey, user, member).voiceMinutes += 1;
-  for (const stats of getLongTermStats(user, member)) stats.voiceMinutes += 1;
-  const yearUser = getYearUser(user, member);
+function addVoiceMinute(data, user, member, weekKey) {
+  getUserStats(data, weekKey, user, member).voiceMinutes += 1;
+  for (const stats of getLongTermStats(data, user, member)) stats.voiceMinutes += 1;
+  const yearUser = getYearUser(data, user, member);
   yearUser.voiceMinutes += 1;
   yearUser.months[getMonthKey().slice(5)].voiceMinutes += 1;
-  getMonthTotals().voiceMinutes += 1;
-  getYear().totals.voiceMinutes += 1;
+  getWeek(data, weekKey).totals.voiceMinutes += 1;
+  getMonthTotals(data).voiceMinutes += 1;
+  getYear(data).totals.voiceMinutes += 1;
 }
 
 // Joins and leaves (from welcome.js) for the monthly report and Wrapped
-function recordMemberChange(type) {
+function recordMemberChange(guildId, type) {
+  const data = store.get(guildId);
   const key = type === 'join' ? 'joins' : 'leaves';
-  getMonthTotals()[key] += 1;
-  getYear().totals[key] += 1;
-  dirty = true;
+  getMonthTotals(data)[key] += 1;
+  getYear(data).totals[key] += 1;
+  markDirty(guildId);
 }
 
 // Songs requested with /musik (for Wrapped)
-function recordSongPlay(user, title) {
-  const year = getYear();
+function recordSongPlay(guildId, user, title) {
+  const year = getYear(store.get(guildId));
   year.songs[title] = (year.songs[title] ?? 0) + 1;
   year.userSongs[user.id] ??= {};
   year.userSongs[user.id][title] = (year.userSongs[user.id][title] ?? 0) + 1;
-  dirty = true;
+  markDirty(guildId);
 }
 
-function getAllTimeStats(userId) {
-  return data.allTime?.[userId] ?? { messages: 0, voiceMinutes: 0 };
+function getAllTimeStats(guildId, userId) {
+  return store.get(guildId).allTime?.[userId] ?? { messages: 0, voiceMinutes: 0 };
 }
 
 // Greets someone who chats again after a long time away (replies to their message)
-function maybeWelcomeBack(message, now) {
+function maybeWelcomeBack(data, message, now) {
   data.lastSeen ??= {};
   const lastSeen = data.lastSeen[message.author.id];
   data.lastSeen[message.author.id] = now;
@@ -181,12 +178,15 @@ function getScore(stats) {
   return stats.messages + Math.floor(stats.voiceMinutes / VOICE_MINUTES_PER_POINT);
 }
 
-function getRanking(weekKey) {
-  const users = data.weeks[weekKey]?.users ?? {};
-  return Object.entries(users)
+function rank(users) {
+  return Object.entries(users ?? {})
     .map(([id, stats]) => ({ id, ...stats, score: getScore(stats) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || b.messages - a.messages);
+}
+
+function getRanking(guildId, weekKey) {
+  return rank(store.get(guildId).weeks[weekKey]?.users);
 }
 
 function formatVoice(minutes) {
@@ -197,60 +197,63 @@ function formatVoice(minutes) {
 // Counts a chat message: every message for the server recap, but for a member's score
 // at most once per minute per user (to keep spam from winning)
 function trackMessage(message) {
-  if (message.guildId !== YOIGAN_GUILD_ID) return;
+  const { guildId } = message;
+  if (!guildId) return;
+  const data = store.get(guildId);
 
   const now = Date.now();
   const weekKey = getWeekKey(now);
-  const { totals } = getWeek(weekKey);
+  const { totals } = getWeek(data, weekKey);
   const hour = getWibParts(now).hour;
-  for (const t of [totals, getMonthTotals(), getYear().totals]) {
+  for (const t of [totals, getMonthTotals(data), getYear(data).totals]) {
     t.messages += 1;
     t.channels[message.channelId] = (t.channels[message.channelId] ?? 0) + 1;
     t.hours[hour] = (t.hours[hour] ?? 0) + 1;
   }
-  dirty = true;
+  markDirty(guildId);
 
-  maybeWelcomeBack(message, now);
+  maybeWelcomeBack(data, message, now);
 
-  if (ACTIVITY_EXCLUDED_CHANNEL_IDS.includes(message.channelId)) return;
-  if (now - (lastCountedMessage.get(message.author.id) ?? 0) < ACTIVITY_MESSAGE_COOLDOWN_MS) return;
-  lastCountedMessage.set(message.author.id, now);
+  if ((getSetting(guildId, 'activityExcludedChannelIds') ?? []).includes(message.channelId)) return;
+  const cooldownKey = `${guildId}:${message.author.id}`;
+  if (now - (lastCountedMessage.get(cooldownKey) ?? 0) < ACTIVITY_MESSAGE_COOLDOWN_MS) return;
+  lastCountedMessage.set(cooldownKey, now);
 
-  addMessage(message.author, message.member, weekKey);
+  addMessage(data, message.author, message.member, weekKey);
   checkAchievements(message.client, message.author, message.member);
 }
 
 // Every minute: +1 voice minute for each person in voice who is actually hanging out
 // (at least 2 people in the channel, not deafened, not in the AFK channel)
 function trackVoiceMinute(client) {
-  const guild = client.guilds.cache.get(YOIGAN_GUILD_ID);
-  if (!guild) return;
   const weekKey = getWeekKey();
+  for (const guild of client.guilds.cache.values()) {
+    for (const channel of guild.channels.cache.values()) {
+      if (!channel.isVoiceBased() || channel.id === guild.afkChannelId) continue;
 
-  for (const channel of guild.channels.cache.values()) {
-    if (!channel.isVoiceBased() || channel.id === guild.afkChannelId) continue;
+      const humans = channel.members.filter((m) => !m.user.bot);
+      if (humans.size < 2) continue;
 
-    const humans = channel.members.filter((m) => !m.user.bot);
-    if (humans.size < 2) continue;
-
-    for (const member of humans.values()) {
-      if (member.voice.selfDeaf || member.voice.serverDeaf) continue;
-      addVoiceMinute(member.user, member, weekKey);
-      getWeek(weekKey).totals.voiceMinutes += 1; // month/year totals are added in addVoiceMinute
-      dirty = true;
-      checkAchievements(client, member.user, member);
+      const data = store.get(guild.id);
+      for (const member of humans.values()) {
+        if (member.voice.selfDeaf || member.voice.serverDeaf) continue;
+        addVoiceMinute(data, member.user, member, weekKey);
+        markDirty(guild.id);
+        checkAchievements(client, member.user, member);
+      }
     }
   }
 }
 
 async function saveActivity() {
-  if (!dirty) return;
-  dirty = false;
-  try {
-    await saveJson(DATA_FILE, data);
-  } catch (error) {
-    dirty = true;
-    console.error('Error saving activity data:', error.message);
+  for (const guildId of [...dirtyGuilds]) {
+    dirtyGuilds.delete(guildId);
+    try {
+      await store.save(guildId);
+    } catch (error) {
+      dirtyGuilds.add(guildId);
+      console.error('Error saving activity data:', error.message);
+    }
   }
 }
 
@@ -262,8 +265,8 @@ function getTopKey(counts) {
   return entries.sort((a, b) => b[1] - a[1])[0];
 }
 
-function buildRecapEmbed(weekKey, ranking) {
-  const totals = getWeek(weekKey).totals;
+function buildRecapEmbed(guildId, weekKey, ranking) {
+  const totals = getWeek(store.get(guildId), weekKey).totals;
   const lines = [
     `💬 **${totals.messages.toLocaleString('id-ID')}** pesan`,
     `🎙️ **${formatVoice(totals.voiceMinutes)}** total waktu di voice`,
@@ -286,17 +289,17 @@ function buildRecapEmbed(weekKey, ranking) {
     .setDescription(lines.join('\n'));
 }
 
-// ── "Minggu ini YoiGan ngobrolin apa?" ────────────────────
+// ── "Minggu ini ngobrolin apa?" ───────────────────────────
 
-const TOPICS_MAX_PAGES = 15; // up to 1500 messages from #general
+const TOPICS_MAX_PAGES = 15; // up to 1500 messages from the general channel
 const TOPICS_MIN_MESSAGES = 20;
-const TOPICS_SYSTEM_PROMPT = `Kamu merangkum topik obrolan seminggu di channel #general server komunitas Discord YoiGan!.
+const topicsPrompt = (serverName) => `Kamu merangkum topik obrolan seminggu di channel umum server Discord "${serverName}".
 - Tulis 3-5 poin singkat (pakai "- ") tentang topik yang paling ramai dibahas, dalam Bahasa Indonesia yang santai.
 - Fokus ke topiknya. Jangan sebut detail pribadi atau info sensitif tentang member, dan jangan pakai mention.
 - Rangkum hanya yang benar-benar ada di obrolan, jangan mengarang.
 - Maksimal sekitar 600 karakter, tanpa judul.`;
 
-// AI summary of what #general talked about during the week (null if too quiet or on error)
+// AI summary of what the general channel talked about during the week (null if too quiet or on error)
 async function buildTopicsEmbed(channel, weekKey) {
   const weekStart = Date.parse(`${weekKey}T00:00:00+07:00`);
   const weekEnd = weekStart + WEEK_MS;
@@ -322,15 +325,15 @@ async function buildTopicsEmbed(channel, weekKey) {
     if (lines.length < TOPICS_MIN_MESSAGES) return null;
 
     const topics = await generateText({
-      system: TOPICS_SYSTEM_PROMPT,
-      content: `Obrolan #general minggu ini (${lines.length} pesan):\n\n<chat>\n${lines.reverse().join('\n')}\n</chat>`,
+      system: topicsPrompt(channel.guild.name),
+      content: `Obrolan minggu ini (${lines.length} pesan):\n\n<chat>\n${lines.reverse().join('\n')}\n</chat>`,
       maxTokens: 1024,
     });
     if (!topics) return null;
 
     return new EmbedBuilder()
       .setColor(0x57f287)
-      .setTitle('💬 Minggu ini YoiGan ngobrolin…')
+      .setTitle(`💬 Minggu ini ${channel.guild.name} ngobrolin…`)
       .setDescription(topics);
   } catch (error) {
     if (!(error instanceof AIRefusalError)) logApiError('weekly topics', error);
@@ -341,20 +344,13 @@ async function buildTopicsEmbed(channel, weekKey) {
 // ── /aktivitas ────────────────────────────────────────────
 
 async function handleAktivitas(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({
-      content: 'Member of the Week cuma ada di server YoiGan!.',
-      flags: MessageFlags.Ephemeral,
-    });
-    return;
-  }
-
+  const { guildId } = interaction;
   const targetUser = interaction.options.getUser('member') ?? interaction.user;
   const targetMember = interaction.options.getMember('member') ?? interaction.member;
   const weekKey = getWeekKey();
-  const ranking = getRanking(weekKey);
+  const ranking = getRanking(guildId, weekKey);
   const position = ranking.findIndex((entry) => entry.id === targetUser.id);
-  const stats = data.weeks[weekKey]?.users[targetUser.id] ?? { messages: 0, voiceMinutes: 0 };
+  const stats = store.get(guildId).weeks[weekKey]?.users[targetUser.id] ?? { messages: 0, voiceMinutes: 0 };
   const name = getDisplayName(targetMember, targetUser);
 
   const medals = ['🥇', '🥈', '🥉'];
@@ -363,6 +359,9 @@ async function handleAktivitas(interaction) {
   ));
 
   const nextAnnouncement = getWeekStart() + WEEK_MS;
+  const announced = getSetting(guildId, 'generalChannelId')
+    ? `Member of the Week diumumkan ${discordTime(nextAnnouncement, 'R')}.`
+    : 'Pengumuman Member of the Week belum aktif di server ini (admin bisa atur channel umum di `/pengaturan`).';
   const embed = new EmbedBuilder()
     .setColor(0xf1c40f)
     .setTitle(`📊 Aktivitas ${name} minggu ini`)
@@ -371,8 +370,7 @@ async function handleAktivitas(interaction) {
       `**Peringkat:** ${position >= 0 ? `#${position + 1} dari ${ranking.length}` : 'belum masuk peringkat'}\n`
       + `**Skor:** ${getScore(stats)} poin\n`
       + `💬 ${stats.messages} pesan • 🎙️ ${formatVoice(stats.voiceMinutes)} voice\n\n`
-      + `**Klasemen sementara**\n${standings.join('\n') || 'Belum ada yang aktif minggu ini.'}\n\n`
-      + `Member of the Week diumumkan ${discordTime(nextAnnouncement, 'R')}.`,
+      + `**Klasemen sementara**\n${standings.join('\n') || 'Belum ada yang aktif minggu ini.'}\n\n${announced}`,
     )
     .setFooter({
       text: `Skor: 1 poin per pesan (maks 1 per menit) + 1 poin per ${VOICE_MINUTES_PER_POINT} menit di voice`,
@@ -383,17 +381,17 @@ async function handleAktivitas(interaction) {
 
 // ── Hall of Fame ──────────────────────────────────────────
 
-// For /profil: how often a member won, and their activity this week
-// Member of the Week winners, oldest first
-function getHistory() {
-  return [...(data.history ?? [])].sort((a, b) => a.week.localeCompare(b.week));
+// Member of the Week winners of a server, oldest first
+function getHistory(guildId) {
+  return [...(store.get(guildId).history ?? [])].sort((a, b) => a.week.localeCompare(b.week));
 }
 
-function getMotwStats(userId) {
-  const wins = getHistory().filter((h) => h.userId === userId);
+// For /profil: how often a member won, and their activity this week
+function getMotwStats(guildId, userId) {
+  const wins = getHistory(guildId).filter((h) => h.userId === userId);
   const weekKey = getWeekKey();
-  const ranking = getRanking(weekKey);
-  const stats = data.weeks[weekKey]?.users[userId] ?? { messages: 0, voiceMinutes: 0 };
+  const ranking = getRanking(guildId, weekKey);
+  const stats = store.get(guildId).weeks[weekKey]?.users[userId] ?? { messages: 0, voiceMinutes: 0 };
   return {
     wins: wins.length,
     lastWinWeek: wins.at(-1)?.week ?? null,
@@ -406,12 +404,13 @@ function getMotwStats(userId) {
 }
 
 async function handleHallOfFame(interaction) {
-  const history = getHistory();
+  const history = getHistory(interaction.guildId);
 
   if (!history.length) {
-    await interaction.reply(
-      `🏆 Belum ada Member of the Week. Pemenang pertama diumumkan ${discordTime(getWeekStart() + WEEK_MS, 'R')} di <#${WELCOME_CHANNEL_ID}>!`,
-    );
+    const channelId = getSetting(interaction.guildId, 'generalChannelId');
+    await interaction.reply(channelId
+      ? `🏆 Belum ada Member of the Week. Pemenang pertama diumumkan ${discordTime(getWeekStart() + WEEK_MS, 'R')} di <#${channelId}>!`
+      : '🏆 Belum ada Member of the Week di server ini.');
     return;
   }
 
@@ -441,9 +440,11 @@ async function handleHallOfFame(interaction) {
 
 // ── Announcement ──────────────────────────────────────────
 
-// Gives the role to the winner and takes it from last week's holder
+// Gives the role to the winner and takes it from last week's holder (only if the server set a role)
 async function updateMotwRole(guild, winner) {
-  const role = guild.roles.cache.get(MOTW_ROLE_ID);
+  const roleId = getSetting(guild.id, 'motwRoleId');
+  if (!roleId) return;
+  const role = guild.roles.cache.get(roleId);
   if (!role) {
     console.warn('Member of the Week role not found');
     return;
@@ -460,18 +461,19 @@ async function updateMotwRole(guild, winner) {
   if (!winner.roles.cache.has(role.id)) await winner.roles.add(role, 'Member of the Week');
 }
 
-async function announceWeek(client, weekKey) {
-  if (announcing || (data.lastAnnouncedWeek && data.lastAnnouncedWeek >= weekKey)) return;
-  announcing = true;
+async function announceWeek(client, guildId, weekKey) {
+  const data = store.get(guildId);
+  if (announcing.has(guildId) || (data.lastAnnouncedWeek && data.lastAnnouncedWeek >= weekKey)) return;
+  announcing.add(guildId);
 
   try {
-    const ranking = getRanking(weekKey);
-    const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
+    const ranking = getRanking(guildId, weekKey);
+    const channel = getGuildChannel(client, guildId, 'generalChannelId');
 
     if (!ranking.length || !channel) {
-      console.log(`🏆 Member of the Week ${weekKey}: nothing to announce`);
+      console.log(`🏆 Member of the Week ${weekKey} (${guildId}): nothing to announce`);
     } else {
-      const guild = channel.guild;
+      const { guild } = channel;
 
       // The winner must still be in the server
       let winner = null;
@@ -508,10 +510,10 @@ async function announceWeek(client, weekKey) {
         }
         await channel.send({
           content: `🏆 Selamat ${winner}, kamu **Member of the Week** minggu ini!`,
-          embeds: [embed, buildRecapEmbed(weekKey, ranking), topicsEmbed].filter(Boolean),
+          embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking), topicsEmbed].filter(Boolean),
           allowedMentions: { users: [winner.id] },
         });
-        console.log(`🏆 Member of the Week ${weekKey}: ${winner.user.tag}`);
+        console.log(`🏆 Member of the Week ${weekKey} (${guildId}): ${winner.user.tag}`);
 
         // Hall of Fame history
         const entry = ranking.find((e) => e.id === winner.id);
@@ -531,13 +533,17 @@ async function announceWeek(client, weekKey) {
     data.lastAnnouncedWeek = weekKey;
     const keep = Object.keys(data.weeks).sort().slice(-WEEKS_TO_KEEP);
     data.weeks = Object.fromEntries(keep.map((key) => [key, data.weeks[key]]));
-    dirty = true;
+    markDirty(guildId);
     await saveActivity();
   } catch (error) {
     console.error('Error announcing Member of the Week:', error);
   } finally {
-    announcing = false;
+    announcing.delete(guildId);
   }
+}
+
+async function announceWeekEverywhere(client, weekKey) {
+  for (const guildId of allGuildIds(client)) await announceWeek(client, guildId, weekKey);
 }
 
 function scheduleNextAnnouncement(client) {
@@ -545,7 +551,7 @@ function scheduleNextAnnouncement(client) {
   const delay = nextMonday - Date.now() + 5000; // a few seconds after midnight
 
   setTimeout(async () => {
-    await announceWeek(client, getWeekKey(nextMonday - 1)); // the week that just ended
+    await announceWeekEverywhere(client, getWeekKey(nextMonday - 1)); // the week that just ended
     scheduleNextAnnouncement(client);
   }, delay);
 
@@ -553,30 +559,30 @@ function scheduleNextAnnouncement(client) {
 }
 
 // If the bot was offline at Monday 00:00, announce the missed week on startup
-async function announceMissedWeek(client) {
+async function announceMissedWeeks(client) {
   const currentWeek = getWeekKey();
-  const missed = Object.keys(data.weeks)
-    .filter((key) => key < currentWeek && (!data.lastAnnouncedWeek || key > data.lastAnnouncedWeek))
-    .sort()
-    .pop();
-  if (missed) await announceWeek(client, missed);
+  for (const guildId of allGuildIds(client)) {
+    const data = store.get(guildId);
+    const missed = Object.keys(data.weeks)
+      .filter((key) => key < currentWeek && (!data.lastAnnouncedWeek || key > data.lastAnnouncedWeek))
+      .sort()
+      .pop();
+    if (missed) await announceWeek(client, guildId, missed);
+  }
 }
 
 // ── Member of the Month (announced on the 1st, 00:00 WIB) ──
 
-function getMonthRanking(monthKey) {
-  const users = data.months?.[monthKey]?.users ?? {};
-  return Object.entries(users)
-    .map(([id, stats]) => ({ id, ...stats, score: getScore(stats) }))
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || b.messages - a.messages);
+function getMonthRanking(guildId, monthKey) {
+  return rank(store.get(guildId).months?.[monthKey]?.users);
 }
 
-async function announceMonth(client, monthKey) {
-  const ranking = getMonthRanking(monthKey);
-  const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
+async function announceMonth(client, guildId, monthKey) {
+  const data = store.get(guildId);
+  const ranking = getMonthRanking(guildId, monthKey);
+  const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!ranking.length || !channel) {
-    console.log(`🗓️ Member of the Month ${monthKey}: nothing to announce`);
+    console.log(`🗓️ Member of the Month ${monthKey} (${guildId}): nothing to announce`);
     return;
   }
 
@@ -609,45 +615,48 @@ async function announceMonth(client, monthKey) {
   const entry = ranking.find((e) => e.id === winner.id);
   data.monthHistory ??= [];
   data.monthHistory.push({ month: monthKey, userId: winner.id, score: entry.score });
-  console.log(`🗓️ Member of the Month ${monthKey}: ${winner.user.tag}`);
+  console.log(`🗓️ Member of the Month ${monthKey} (${guildId}): ${winner.user.tag}`);
 }
 
 // Checks every minute whether a new month started (also catches up after downtime)
 async function checkNewMonth(client) {
   const currentMonth = getMonthKey();
-  if (!data.lastCheckedMonth) {
+  for (const guildId of allGuildIds(client)) {
+    const data = store.get(guildId);
+    if (!data.lastCheckedMonth) {
+      data.lastCheckedMonth = currentMonth;
+      markDirty(guildId);
+      continue;
+    }
+    if (data.lastCheckedMonth === currentMonth) continue;
+
+    const finishedMonth = data.lastCheckedMonth;
     data.lastCheckedMonth = currentMonth;
-    dirty = true;
-    return;
-  }
-  if (data.lastCheckedMonth === currentMonth) return;
+    markDirty(guildId);
+    try {
+      await announceMonth(client, guildId, finishedMonth);
+    } catch (error) {
+      console.error('Error announcing Member of the Month:', error);
+    }
 
-  const finishedMonth = data.lastCheckedMonth;
-  data.lastCheckedMonth = currentMonth;
-  dirty = true;
-  try {
-    await announceMonth(client, finishedMonth);
-  } catch (error) {
-    console.error('Error announcing Member of the Month:', error);
+    // Keep the last 3 months of monthly stats
+    const keep = Object.keys(data.months ?? {}).sort().slice(-3);
+    data.months = Object.fromEntries(keep.map((key) => [key, data.months[key]]));
   }
-
-  // Keep the last 3 months of monthly stats
-  const keep = Object.keys(data.months ?? {}).sort().slice(-3);
-  data.months = Object.fromEntries(keep.map((key) => [key, data.months[key]]));
   await saveActivity();
 }
 
-function getMotmWins(userId) {
-  return (data.monthHistory ?? []).filter((h) => h.userId === userId).length;
+function getMotmWins(guildId, userId) {
+  return (store.get(guildId).monthHistory ?? []).filter((h) => h.userId === userId).length;
 }
 
 async function startActivityTracking(client) {
   setInterval(() => trackVoiceMinute(client), TICK_MS);
   setInterval(saveActivity, TICK_MS);
-  setInterval(() => checkNewMonth(client), TICK_MS);
+  setInterval(() => checkNewMonth(client).catch(console.error), TICK_MS);
   scheduleNextAnnouncement(client);
   await checkNewMonth(client);
-  await announceMissedWeek(client);
+  await announceMissedWeeks(client);
 }
 
 module.exports = {
@@ -663,16 +672,15 @@ module.exports = {
   recordSongPlay,
   getMonthKey,
   getScore,
-  // raw data for the monthly report and Wrapped (read-only use)
-  getMonthData: (monthKey) => data.months?.[monthKey] ?? null,
-  getYearData: (year) => data.years?.[year] ?? null,
+  // raw data of one server for the monthly report and Wrapped (read-only use)
+  getMonthData: (guildId, monthKey) => store.get(guildId).months?.[monthKey] ?? null,
+  getYearData: (guildId, year) => store.get(guildId).years?.[year] ?? null,
   getHistory,
-  getMonthHistory: () => [...(data.monthHistory ?? [])],
-  getWeeklyTopics: () => ({ ...(data.weeklyTopics ?? {}) }),
+  getMonthHistory: (guildId) => [...(store.get(guildId).monthHistory ?? [])],
+  getWeeklyTopics: (guildId) => ({ ...(store.get(guildId).weeklyTopics ?? {}) }),
   buildRecapEmbed,
   buildTopicsEmbed,
   getMonthRanking,
-  // exported for testing
   getWeekKey,
   getWeekStart,
   formatWeekPeriod,

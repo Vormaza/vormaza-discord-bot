@@ -8,7 +8,7 @@ const {
   GuildScheduledEventPrivacyLevel,
 } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
-const { EVENTS_ROLE_ID, YOIGAN_GUILD_ID } = require('../config');
+const { getSetting } = require('../guildSettings');
 const { getDisplayName } = require('../utils');
 const {
   MINUTE_MS,
@@ -23,7 +23,7 @@ const {
 const DATA_FILE = 'events.json';
 const TICK_MS = 30 * 1000;
 const DEFAULT_DURATION_MS = 2 * HOUR_MS; // Discord's Events tab needs an end time
-const DEFAULT_LOCATION = 'Discord YoiGan!';
+
 
 const data = loadJson(DATA_FILE, { nextId: 1, items: [] });
 
@@ -57,8 +57,12 @@ function parseEventTime(dateText, timeText, now = Date.now()) {
   return at;
 }
 
+// The server's events role (set in /pengaturan), or null
+const eventsRole = (guildId) => getSetting(guildId, 'eventsRoleId');
+
 function rolePing(event) {
-  return event.guildId === YOIGAN_GUILD_ID ? `<@&${EVENTS_ROLE_ID}> ` : '';
+  const roleId = eventsRole(event.guildId);
+  return roleId ? `<@&${roleId}> ` : '';
 }
 
 async function handleCreate(interaction) {
@@ -68,7 +72,7 @@ async function handleCreate(interaction) {
     interaction.options.getString('jam'),
   );
   const description = interaction.options.getString('deskripsi')?.trim() || null;
-  const location = interaction.options.getString('lokasi')?.trim() || DEFAULT_LOCATION;
+  const location = interaction.options.getString('lokasi')?.trim() || `Discord ${interaction.guild.name}`;
   const channel = interaction.options.getChannel('channel') ?? interaction.channel;
 
   if (!startAt) {
@@ -205,7 +209,7 @@ async function sendReminder(client, event, text) {
     const channel = await client.channels.fetch(event.channelId);
     await channel.send({
       content: `${rolePing(event)}${text}`,
-      allowedMentions: { roles: event.guildId === YOIGAN_GUILD_ID ? [EVENTS_ROLE_ID] : [] },
+      allowedMentions: { roles: eventsRole(event.guildId) ? [eventsRole(event.guildId)] : [] },
     });
   } catch (error) {
     console.error(`Error sending reminder for event #${event.id}:`, error.message);

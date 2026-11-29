@@ -2,29 +2,35 @@
 // Members only see "Confession #N". The sender is stored so admins can look it up with
 // /confess cek if a confession breaks the rules. Links and pings are not allowed.
 const { EmbedBuilder, MessageFlags, PermissionFlagsBits, ChannelType } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { YOIGAN_GUILD_ID } = require('../config');
+const { createGuildStore } = require('../storage');
+const { getGuildChannel } = require('../guildSettings');
 
 const DATA_FILE = 'confessions.json';
 const COOLDOWN_MS = 10 * 60 * 1000;
 const COLORS = [0xe91e63, 0x9b59b6, 0x3498db, 0x1abc9c, 0xf1c40f, 0xe67e22];
 
 // items: { number: { authorId, messageId, createdAt } }
-const data = loadJson(DATA_FILE, { nextNumber: 1, items: {} });
-const lastSentAt = new Map();
+// Per server: numbering and senders never mix between servers
+const store = createGuildStore(DATA_FILE, () => ({ nextNumber: 1, items: {} }));
+const lastSentAt = new Map(); // `${guildId}:${userId}` -> timestamp
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving confessions:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving confessions:', error.message));
 }
 
-// #confessions, found by name so no ID needs to be configured
+// The server's confessions channel: set in /pengaturan, or found by name ("confessions")
 function findConfessionChannel(guild) {
-  return guild.channels.cache.find((c) => c.type === ChannelType.GuildText && /confess/i.test(c.name)) ?? null;
+  return getGuildChannel(guild.client, guild.id, 'confessionsChannelId')
+    ?? guild.channels.cache.find((c) => c.type === ChannelType.GuildText && /confess/i.test(c.name))
+    ?? null;
 }
 
 async function handleSend(interaction) {
+  const { guildId } = interaction;
+  const data = store.get(guildId);
+  const cooldownKey = `${guildId}:${interaction.user.id}`;
   const text = interaction.options.getString('isi').trim();
-  const waitMs = (lastSentAt.get(interaction.user.id) ?? 0) + COOLDOWN_MS - Date.now();
+  const waitMs = (lastSentAt.get(cooldownKey) ?? 0) + COOLDOWN_MS - Date.now();
   if (waitMs > 0) {
     await interaction.reply({ content: `Tunggu ${Math.ceil(waitMs / 60000)} menit lagi sebelum confess lagi ya.`, flags: MessageFlags.Ephemeral });
     return;
@@ -63,8 +69,8 @@ async function handleSend(interaction) {
 
   data.nextNumber += 1;
   data.items[number] = { authorId: interaction.user.id, messageId: message.id, createdAt: Date.now() };
-  lastSentAt.set(interaction.user.id, Date.now());
-  await save();
+  lastSentAt.set(cooldownKey, Date.now());
+  await save(guildId);
   await interaction.reply({ content: `🤫 Confession **#${number}** sudah terkirim tanpa nama: ${message.url}`, flags: MessageFlags.Ephemeral });
 }
 
@@ -75,7 +81,7 @@ async function handleCheck(interaction) {
     return;
   }
   const number = interaction.options.getInteger('nomor');
-  const item = data.items[number];
+  const item = store.get(interaction.guildId).items[number];
   if (!item) {
     await interaction.reply({ content: `Confession #${number} tidak ditemukan.`, flags: MessageFlags.Ephemeral });
     return;
@@ -89,10 +95,6 @@ async function handleCheck(interaction) {
 }
 
 async function handleConfess(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Confess cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return undefined;
-  }
   const sub = interaction.options.getSubcommand();
   if (sub === 'kirim') return handleSend(interaction);
   if (sub === 'cek') return handleCheck(interaction);

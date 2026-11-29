@@ -1,9 +1,8 @@
 // /wishlist: members save Steam games and get a DM when the Steam Indonesia price drops
 // (any discount, or below their own target price). Prices are checked every 6 hours.
-// Saved to data/wishlist.json. No AI except the typo correction shared with /harga.
+// Per server (data/guilds/<id>/wishlist.json). No AI except the typo correction shared with /harga.
 const { EmbedBuilder, MessageFlags } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { YOIGAN_GUILD_ID } = require('../config');
+const { createGuildStore } = require('../storage');
 const { truncate } = require('../utils');
 const { searchSteam, isRelevant, correctTitle, rupiah } = require('./prices');
 
@@ -13,10 +12,10 @@ const MAX_ITEMS = 15;
 const BATCH_SIZE = 50; // app IDs per Steam request
 
 // users: { userId: [{ appId, name, target (cents or null), addedAt, notifiedPrice }] }
-const data = loadJson(DATA_FILE, { users: {} });
+const store = createGuildStore(DATA_FILE, () => ({ users: {} }));
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving wishlist:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving wishlist:', error.message));
 }
 
 // Steam Indonesia prices for many games: { appId: { final, initial, discount } | null }
@@ -58,7 +57,7 @@ function describePrice(price) {
 }
 
 async function handleAdd(interaction) {
-  const list = data.users[interaction.user.id] ??= [];
+  const list = store.get(interaction.guildId).users[interaction.user.id] ??= [];
   if (list.length >= MAX_ITEMS) {
     await interaction.reply({ content: `Wishlist-mu sudah penuh (${MAX_ITEMS} game). Hapus satu dulu pakai \`/wishlist hapus\`.`, flags: MessageFlags.Ephemeral });
     return;
@@ -79,7 +78,7 @@ async function handleAdd(interaction) {
 
   const price = (await fetchPrices([game.id]).catch(() => ({})))[game.id] ?? null;
   list.push({ appId: game.id, name: game.name, target: targetRupiah ? targetRupiah * 100 : null, addedAt: Date.now(), notifiedPrice: price?.final ?? null });
-  await save();
+  await save(interaction.guildId);
 
   const rule = targetRupiah
     ? `kalau harganya turun ke **${rupiah(targetRupiah * 100)}** atau lebih murah`
@@ -91,7 +90,7 @@ async function handleAdd(interaction) {
 }
 
 async function handleList(interaction) {
-  const list = data.users[interaction.user.id] ?? [];
+  const list = store.get(interaction.guildId).users[interaction.user.id] ?? [];
   if (!list.length) {
     await interaction.reply({ content: 'Wishlist-mu masih kosong. Tambah pakai `/wishlist tambah`.', flags: MessageFlags.Ephemeral });
     return;
@@ -113,6 +112,7 @@ async function handleList(interaction) {
 }
 
 async function handleRemove(interaction) {
+  const data = store.get(interaction.guildId);
   const list = data.users[interaction.user.id] ?? [];
   const index = interaction.options.getInteger('nomor') - 1;
   const [removed] = index >= 0 && index < list.length ? list.splice(index, 1) : [];
@@ -121,15 +121,11 @@ async function handleRemove(interaction) {
     return;
   }
   if (!list.length) delete data.users[interaction.user.id];
-  await save();
+  await save(interaction.guildId);
   await interaction.reply({ content: `🗑️ **${removed.name}** dihapus dari wishlist.`, flags: MessageFlags.Ephemeral });
 }
 
 async function handleWishlist(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Wishlist cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return undefined;
-  }
   const sub = interaction.options.getSubcommand();
   if (sub === 'tambah') return handleAdd(interaction);
   if (sub === 'daftar') return handleList(interaction);
@@ -146,7 +142,8 @@ function shouldNotify(item, price) {
 }
 
 async function checkWishlists(client) {
-  const appIds = [...new Set(Object.values(data.users).flat().map((item) => item.appId))];
+  const guildIds = store.guildIds();
+  const appIds = [...new Set(guildIds.flatMap((g) => Object.values(store.get(g).users).flat().map((item) => item.appId)))];
   if (!appIds.length) return;
 
   let prices;
@@ -157,6 +154,12 @@ async function checkWishlists(client) {
     return;
   }
 
+  for (const guildId of guildIds) await notifyGuild(client, guildId, prices);
+}
+
+async function notifyGuild(client, guildId, prices) {
+  const data = store.get(guildId);
+  const serverName = client.guilds.cache.get(guildId)?.name ?? 'server';
   let changed = false;
   for (const [userId, list] of Object.entries(data.users)) {
     const deals = [];
@@ -182,7 +185,7 @@ async function checkWishlists(client) {
       .setColor(0x57f287)
       .setTitle(deals.length > 1 ? '💸 Beberapa game di wishlist-mu lagi murah!' : '💸 Game di wishlist-mu lagi murah!')
       .setDescription(lines.join('\n'))
-      .setFooter({ text: 'Harga Steam Indonesia • dari wishlist-mu di YoiGan! (/wishlist)' });
+      .setFooter({ text: `Harga Steam Indonesia • dari wishlist-mu di ${serverName} (/wishlist)` });
 
     try {
       const user = await client.users.fetch(userId);
@@ -191,7 +194,7 @@ async function checkWishlists(client) {
       console.error(`Wishlist DM to ${userId} failed:`, error.message);
     }
   }
-  if (changed) await save();
+  if (changed) await save(guildId);
 }
 
 function startWishlist(client) {

@@ -1,6 +1,7 @@
 // Tools the AI chat can call to answer with live data instead of guessing
 // ("berapa harga Elden Ring?", "ada game gratis?", "aku peringkat berapa?").
 // Every tool returns plain text/JSON for Claude. Results use names, never pings.
+// Tools only ever read the server the message came from: no data from other servers.
 const { getDisplayName } = require('../utils');
 const { getWibParts, getWibDateKey, WIB_OFFSET_MS } = require('../time');
 
@@ -26,7 +27,7 @@ const TOOLS = [
   },
   {
     name: 'member_stats',
-    description: "A YoiGan member's stats: join date, birthday, all-time messages and voice hours, this week's Member of the Week rank, awards won, minigame points, check-in streaks, and badges. Leave member empty for the person asking.",
+    description: "A member's stats in this server: join date, birthday, all-time messages and voice hours, this week's Member of the Week rank, awards won, minigame points, check-in streaks, and badges. Leave member empty for the person asking.",
     input_schema: {
       type: 'object',
       properties: { member: { type: 'string', description: 'Display name or username of another member (optional)' } },
@@ -39,7 +40,7 @@ const TOOLS = [
   },
   {
     name: 'who_is_playing',
-    description: 'Which games YoiGan members are playing right now (from Discord status). Optionally filter by game name.',
+    description: 'Which games members of this server are playing right now (from Discord status). Optionally filter by game name.',
     input_schema: {
       type: 'object',
       properties: { game: { type: 'string', description: 'Game name to filter by (optional)' } },
@@ -104,39 +105,40 @@ function findMember(guild, name) {
 
 function memberStats({ member: name }, { guild, member: asker }) {
   const member = name ? findMember(guild, String(name)) : asker;
-  if (!member) return `No member named "${name}" found in YoiGan.`;
+  if (!member) return `No member named "${name}" found in this server.`;
 
   const activity = require('./activity');
+  const guildId = guild.id;
   const userId = member.id;
-  const allTime = activity.getAllTimeStats(userId);
-  const week = activity.getMotwStats(userId);
-  const games = require('./games').getMinigameStats(userId);
-  const streaks = require('./streaks').getStreakStats(userId);
-  const badges = require('./achievements').getEarnedBadges(userId)
+  const allTime = activity.getAllTimeStats(guildId, userId);
+  const week = activity.getMotwStats(guildId, userId);
+  const games = require('./games').getMinigameStats(guildId, userId);
+  const streaks = require('./streaks').getStreakStats(guildId, userId);
+  const badges = require('./achievements').getEarnedBadges(guildId, userId)
     .map(({ achievement, tier }) => `${achievement.name} (${['Perunggu', 'Perak', 'Emas'][tier]})`);
-  const birthday = require('./celebrations').getBirthdayText(userId);
+  const birthday = require('./celebrations').getBirthdayText(guildId, userId);
 
   return JSON.stringify({
     name: getDisplayName(member, member.user),
     isPersonAsking: member.id === asker?.id,
-    joinedYoiGan: member.joinedTimestamp ? formatDate(member.joinedTimestamp) : null,
+    joinedServer: member.joinedTimestamp ? formatDate(member.joinedTimestamp) : null,
     birthday: birthday ?? 'not set (/ultah set)',
     allTimeMessages: allTime.messages,
     allTimeVoiceHours: Math.floor(allTime.voiceMinutes / 60),
     thisWeek: week.weekRank ? { rank: week.weekRank, of: week.weekRankedCount, score: week.weekScore } : 'not ranked yet this week',
     memberOfTheWeekWins: week.wins,
-    memberOfTheMonthWins: activity.getMotmWins(userId),
+    memberOfTheMonthWins: activity.getMotmWins(guildId, userId),
     minigamePoints: { thisMonth: games.monthPoints, allTime: games.allTimePoints, monthlyChampionships: games.championships },
     dailyStreak: streaks.dailyCurrent,
     weeklyStreak: streaks.weeklyCurrent,
     badges,
-    note: 'Activity is counted since 28 Nov 2026.',
+    note: 'Stats are counted in this server only.',
   });
 }
 
 function weeklyLeaderboard(_input, { guild }) {
   const activity = require('./activity');
-  const ranking = activity.getRanking(activity.getWeekKey()).slice(0, 10);
+  const ranking = activity.getRanking(guild.id, activity.getWeekKey()).slice(0, 10);
   const lines = ranking.map((entry, i) => {
     const member = guild.members.cache.get(entry.id);
     const name = member ? getDisplayName(member, member.user) : entry.name;
@@ -145,7 +147,7 @@ function weeklyLeaderboard(_input, { guild }) {
   const weekday = new Date(Date.now() + WIB_OFFSET_MS).getUTCDay();
   return [
     lines.length ? lines.join('\n') : 'Nobody has points yet this week.',
-    'Score: 1 point per message (max 1 per minute) + 1 point per 5 minutes in voice with others. The winner is announced Monday 00:00 WIB in #general.',
+    'Score: 1 point per message (max 1 per minute) + 1 point per 5 minutes in voice with others. The winner is announced Monday 00:00 WIB.',
     `Today is ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekday]} (${getWibDateKey()}, ${String(getWibParts().hour).padStart(2, '0')}:00 WIB).`,
   ].join('\n');
 }
@@ -178,7 +180,7 @@ const HANDLERS = {
   who_is_playing: whoIsPlaying,
 };
 
-// runTool for a chat message in YoiGan
+// runTool for a chat message (reads only that message's server)
 function createToolRunner(message) {
   return async (name, input) => {
     const handler = HANDLERS[name];

@@ -75,6 +75,7 @@ async function handleCreate(interaction) {
   const reminder = {
     id: data.nextId++,
     userId: interaction.user.id,
+    guildId: interaction.guildId ?? null,
     channelId: interaction.channelId,
     text,
     dueAt: when,
@@ -89,9 +90,12 @@ async function handleCreate(interaction) {
   });
 }
 
+// Reminders made in this server (older ones without a server are only listed in YoiGan, where they were made)
+const inThisServer = (r, interaction) => (r.guildId ?? require('../config').YOIGAN_GUILD_ID) === (interaction.guildId ?? null);
+
 async function handleList(interaction) {
   const mine = data.items
-    .filter((r) => r.userId === interaction.user.id)
+    .filter((r) => r.userId === interaction.user.id && inThisServer(r, interaction))
     .sort((a, b) => a.dueAt - b.dueAt);
 
   const content = mine.length
@@ -103,7 +107,7 @@ async function handleList(interaction) {
 
 async function handleCancel(interaction) {
   const id = interaction.options.getInteger('nomor');
-  const index = data.items.findIndex((r) => r.id === id && r.userId === interaction.user.id);
+  const index = data.items.findIndex((r) => r.id === id && r.userId === interaction.user.id && inThisServer(r, interaction));
 
   if (index === -1) {
     await interaction.reply({

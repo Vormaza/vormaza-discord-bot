@@ -30,7 +30,6 @@ const {
   MUSIC_DEFAULT_VOLUME,
   MUSIC_IDLE_LEAVE_MS,
   MUSIC_EMPTY_LEAVE_MS,
-  YOIGAN_GUILD_ID,
 } = require('../config');
 const { getDisplayName, truncate } = require('../utils');
 
@@ -317,7 +316,7 @@ async function playNext(state) {
     state.player.play(resource);
     // Don't re-announce (or re-count) the same song every time it loops
     if (next !== previous) {
-      if (state.guildId === YOIGAN_GUILD_ID) require('./activity').recordSongPlay(next.requestedBy, next.title);
+      require('./activity').recordSongPlay(state.guildId, next.requestedBy, next.title);
       await announceNowPlaying(state);
     }
   } catch (error) {
@@ -660,11 +659,10 @@ function handleVoiceStateUpdate(oldState, newState) {
 }
 
 // Title of a song playing anywhere (for the bot's status), or null
-function getNowPlaying() {
-  for (const state of states.values()) {
-    if (state.current && state.player.state.status === AudioPlayerStatus.Playing) return state.current.title;
-  }
-  return null;
+// The song playing in one server (or null)
+function getNowPlaying(guildId) {
+  const state = states.get(guildId);
+  return state?.current && state.player.state.status === AudioPlayerStatus.Playing ? state.current.title : null;
 }
 
 function hasActiveSession(guildId) {

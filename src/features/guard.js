@@ -1,4 +1,5 @@
-// Server guard (YoiGan only): catches scam links, hijacked accounts, and spam.
+// Server guard: catches scam links, hijacked accounts, and spam. Runs in every server that has a
+// mod channel set (YoiGan by default; others via /pengaturan), reporting to that server's mod channel.
 // What it checks:
 //  1. Links against public phishing domain lists (FishFish + community lists, refreshed every 12 hours)
 //  2. Look-alike domains ("discorcl.gift", "steamcommunlty.com") and links whose text pretends to be another site
@@ -11,7 +12,8 @@ const {
 } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
 const { generateJson, logApiError } = require('../ai');
-const { YOIGAN_GUILD_ID, MOD_CHANNEL_ID, OWNER_ID } = require('../config');
+const { OWNER_ID } = require('../config');
+const { getSetting, getGuildChannel } = require('../guildSettings');
 const { truncate } = require('../utils');
 const { discordTime, DAY_MS, HOUR_MS, MINUTE_MS } = require('../time');
 
@@ -48,9 +50,9 @@ const BRANDS = ['discord', 'discordapp', 'steamcommunity', 'steampowered', 'robl
 const SCAM_WORDS = /\b(nitro|free|gratis|gift|hadiah|giveaway|airdrop|claim|klaim|steam\s*gift|crypto|nft|bonus|promo|\$\d+|robux|skin)\b/i;
 
 let phishingDomains = new Set(loadJson(DOMAIN_FILE, { domains: [] }).domains);
-const recentByUser = new Map(); // userId -> [{ key, channelId, messageId, at }]
-let recentJoins = [];
-let lastRaidAlertAt = 0;
+const recentByUser = new Map(); // `${guildId}:${userId}` -> [{ key, channelId, messageId, at }]
+const recentJoins = new Map(); // guildId -> [timestamps]
+const lastRaidAlertAt = new Map(); // guildId -> timestamp
 let aiChecks = [];
 
 // ── Domain lists ──────────────────────────────────────────
@@ -61,7 +63,7 @@ async function refreshDomains() {
   for (const source of DOMAIN_SOURCES) {
     try {
       const response = await fetch(source.url, {
-        headers: { 'User-Agent': 'ChatVM-Discord-Bot (YoiGan community server guard)' },
+        headers: { 'User-Agent': 'ChatVM-Discord-Bot (community server guard)' },
         signal: AbortSignal.timeout(30000),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -192,8 +194,8 @@ async function askAi(text, context) {
 
 const defang = (text) => text.replace(/https?:\/\//gi, 'hxxp://').replace(/\./g, '[.]');
 
-async function report(client, { member, user, title, reason, content, actions, showUndo }) {
-  const channel = await client.channels.fetch(MOD_CHANNEL_ID).catch(() => null);
+async function report(client, guildId, { member, user, title, reason, content, actions, showUndo }) {
+  const channel = getGuildChannel(client, guildId, 'modChannelId');
   if (!channel) return;
   const target = user ?? member?.user;
   const embed = new EmbedBuilder()
@@ -242,13 +244,13 @@ async function punish(message, { title, reason, extraMessageIds = [], timeoutMs 
     : '⚠️ Tidak bisa timeout (izin Timeout Members belum ada, atau role-nya lebih tinggi dari bot)');
 
   await author.send(
-    `🛡️ Pesanmu di **YoiGan!** dihapus otomatis: ${reason}.\n`
+    `🛡️ Pesanmu di **${message.guild.name}** dihapus otomatis: ${reason}.\n`
     + 'Kalau kamu tidak merasa mengirimnya, akunmu mungkin dibajak: segera ganti password Discord, aktifkan 2FA, dan '
     + 'cabut aplikasi mencurigakan di Settings → Authorized Apps. Kalau ini salah deteksi, hubungi admin ya.',
   ).catch(() => {});
 
   console.log(`🛡️  Guard: ${title} — ${author.tag} — ${reason}`);
-  await report(client, { member, title, reason, content: message.content, actions, showUndo: timedOut });
+  await report(client, message.guildId, { member, title, reason, content: message.content, actions, showUndo: timedOut });
 }
 
 // ── Message checks ────────────────────────────────────────
@@ -261,18 +263,21 @@ function isExempt(member) {
 }
 
 // Remembers recent messages to spot cross-channel spam and floods
+const recentKey = (message) => `${message.guildId}:${message.author.id}`;
+
 function trackRecent(message) {
   const now = Date.now();
-  const list = (recentByUser.get(message.author.id) ?? []).filter((m) => now - m.at < DUPLICATE_WINDOW_MS);
+  const list = (recentByUser.get(recentKey(message)) ?? []).filter((m) => now - m.at < DUPLICATE_WINDOW_MS);
   const key = message.content.toLowerCase().replace(/\s+/g, ' ').trim();
   list.push({ key, channelId: message.channelId, messageId: message.id, at: now });
-  recentByUser.set(message.author.id, list);
+  recentByUser.set(recentKey(message), list);
   return list;
 }
 
 // Returns true if the message was removed (the rest of the pipeline should skip it)
 async function handleGuardMessage(message) {
-  if (message.guildId !== YOIGAN_GUILD_ID || message.author.bot || isExempt(message.member)) return false;
+  if (!message.guildId || message.author.bot || isExempt(message.member)) return false;
+  if (!getSetting(message.guildId, 'modChannelId')) return false; // guard is off where no mod channel is set
   const text = [message.content, ...message.embeds.map((e) => e.url ?? '')].join(' ');
   const recent = trackRecent(message);
 
@@ -294,7 +299,7 @@ async function handleGuardMessage(message) {
         extraMessageIds: same.slice(0, -1).map(({ channelId, messageId }) => ({ channelId, messageId })),
         timeoutMs: SCAM_TIMEOUT_MS,
       });
-      recentByUser.delete(message.author.id);
+      recentByUser.delete(recentKey(message));
       return true;
     }
   }
@@ -314,7 +319,7 @@ async function handleGuardMessage(message) {
       extraMessageIds: burst.slice(0, -1).map(({ channelId, messageId }) => ({ channelId, messageId })),
       timeoutMs: FLOOD_TIMEOUT_MS,
     });
-    recentByUser.delete(message.author.id);
+    recentByUser.delete(recentKey(message));
     return true;
   }
 
@@ -337,22 +342,24 @@ async function handleGuardMessage(message) {
 // ── Joins: brand-new accounts and raids ───────────────────
 
 async function handleGuardJoin(member) {
-  if (member.guild.id !== YOIGAN_GUILD_ID || member.user.bot) return;
+  const guildId = member.guild.id;
+  if (member.user.bot || !getSetting(guildId, 'modChannelId')) return;
   const now = Date.now();
 
-  recentJoins = recentJoins.filter((t) => now - t < RAID_WINDOW_MS);
-  recentJoins.push(now);
-  if (recentJoins.length >= RAID_JOINS && now - lastRaidAlertAt > 10 * MINUTE_MS) {
-    lastRaidAlertAt = now;
-    await report(member.client, {
+  const joins = (recentJoins.get(guildId) ?? []).filter((t) => now - t < RAID_WINDOW_MS);
+  joins.push(now);
+  recentJoins.set(guildId, joins);
+  if (joins.length >= RAID_JOINS && now - (lastRaidAlertAt.get(guildId) ?? 0) > 10 * MINUTE_MS) {
+    lastRaidAlertAt.set(guildId, now);
+    await report(member.client, guildId, {
       member,
       title: 'Kemungkinan raid',
-      reason: `${recentJoins.length} akun masuk dalam 1 menit. Pertimbangkan menaikkan verification level sementara (Server Settings → Safety Setup).`,
+      reason: `${joins.length} akun masuk dalam 1 menit. Pertimbangkan menaikkan verification level sementara (Server Settings → Safety Setup).`,
     });
   }
 
   if (now - member.user.createdTimestamp < DAY_MS) {
-    await report(member.client, {
+    await report(member.client, guildId, {
       member,
       title: 'Akun sangat baru bergabung',
       reason: 'Akun dibuat kurang dari 24 jam lalu. Belum ada tindakan, cuma info. Link dari akun baru akan dicek lebih ketat.',

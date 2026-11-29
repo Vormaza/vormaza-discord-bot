@@ -8,7 +8,7 @@ const {
   MessageFlags,
 } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
-const { EVENTS_ROLE_ID, YOIGAN_GUILD_ID } = require('../config');
+const { getSetting } = require('../guildSettings');
 const { MINUTE_MS, DAY_MS, parseDuration, discordTime } = require('../time');
 
 const DATA_FILE = 'giveaways.json';
@@ -152,14 +152,15 @@ async function handleStart(interaction) {
     ended: false,
   };
 
-  const ping = interaction.guildId === YOIGAN_GUILD_ID ? `<@&${EVENTS_ROLE_ID}> ` : '';
+  const eventsRoleId = getSetting(interaction.guildId, 'eventsRoleId');
+  const ping = eventsRoleId ? `<@&${eventsRoleId}> ` : '';
   let message;
   try {
     message = await channel.send({
       content: `${ping}🎉 **Giveaway baru!**`,
       embeds: [buildEmbed(giveaway)],
       components: [buildButton(giveaway)],
-      allowedMentions: { roles: ping ? [EVENTS_ROLE_ID] : [] },
+      allowedMentions: { roles: eventsRoleId ? [eventsRoleId] : [] },
     });
   } catch (error) {
     data.nextId -= 1;

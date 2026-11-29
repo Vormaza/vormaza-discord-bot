@@ -1,6 +1,6 @@
-// Welcome new members and say goodbye when they leave (in #general)
+// Welcome new members and say goodbye when they leave (in each server's general channel)
 const { escapeMarkdown } = require('discord.js');
-const { WELCOME_CHANNEL_ID, YOIGAN_GUILD_ID } = require('../config');
+const { getGuildChannel } = require('../guildSettings');
 const { getRandomItem, getDisplayName } = require('../utils');
 
 // Welcome greetings (random). {user} is replaced with the new member's mention.
@@ -8,14 +8,14 @@ const WELCOME_GREETINGS = [
   'Welcome {user}!',
   'Welcome, {user}!',
   'Welcome {user} 👋',
-  'Welcome to YoiGan, {user}!',
+  'Welcome to {server}, {user}!',
   'Welcome aboard, {user}!',
   'Welcome in, {user}!',
   'Halo {user}!',
   'Halo {user} 👋',
   'Halo {user}, selamat datang!',
   'Halo {user}, welcome!',
-  'Halo {user}, welcome to YoiGan!',
+  'Halo {user}, welcome to {server}!',
   'Hai {user}!',
   'Hai {user} 👋',
   'Hai {user}, welcome!',
@@ -28,7 +28,7 @@ const WELCOME_GREETINGS = [
   'Yo {user}!',
   'Yo {user}, welcome!',
   'Selamat datang, {user}!',
-  'Selamat datang di YoiGan, {user}!',
+  'Selamat datang di {server}, {user}!',
   'Selamat bergabung, {user}!',
   'Halo {user}, salam kenal!',
   "Glad you're here, {user}!",
@@ -46,7 +46,7 @@ const WELCOME_FOLLOWUPS = [
   'Kenalan dulu dong.',
   'Biasa main game apa?',
   'Lagi main game apa sekarang?',
-  'Tau YoiGan dari mana?',
+  'Tau server ini dari mana?',
   'Dari mana nih?',
   'Ditunggu di voice ya.',
   'Kalau ada yang mau ditanya, tanya aja.',
@@ -80,8 +80,8 @@ const GOODBYE_MESSAGES = [
 ];
 
 // Build a random welcome message, e.g. "Halo @user! Semoga betah."
-function buildWelcomeMessage(userMention) {
-  const greeting = getRandomItem(WELCOME_GREETINGS).replace('{user}', userMention);
+function buildWelcomeMessage(userMention, serverName = 'server ini') {
+  const greeting = getRandomItem(WELCOME_GREETINGS).replace('{user}', userMention).replace('{server}', serverName);
   if (Math.random() < WELCOME_FOLLOWUP_CHANCE) {
     return `${greeting} ${getRandomItem(WELCOME_FOLLOWUPS)}`;
   }
@@ -92,15 +92,14 @@ function buildGoodbyeMessage(name) {
   return getRandomItem(GOODBYE_MESSAGES).replace('{user}', `**${escapeMarkdown(name)}**`);
 }
 
-// The welcome channel, only if it belongs to the member's server
+// The server's general channel (null if that server hasn't set one)
 function getWelcomeChannel(member) {
-  const channel = member.client.channels.cache.get(WELCOME_CHANNEL_ID);
-  return channel?.guildId === member.guild.id ? channel : null;
+  return getGuildChannel(member.client, member.guild.id, 'generalChannelId');
 }
 
-// Joins/leaves feed the monthly report and Wrapped (YoiGan only)
+// Joins/leaves feed that server's monthly report and Wrapped
 function recordChange(member, type) {
-  if (member.guild.id === YOIGAN_GUILD_ID) require('./activity').recordMemberChange(type);
+  require('./activity').recordMemberChange(member.guild.id, type);
 }
 
 async function handleMemberJoin(member) {
@@ -109,7 +108,7 @@ async function handleMemberJoin(member) {
   try {
     const channel = getWelcomeChannel(member);
     if (!channel) return;
-    await channel.send(buildWelcomeMessage(`${member}`));
+    await channel.send(buildWelcomeMessage(`${member}`, member.guild.name));
     console.log(`👋 Welcomed new member: ${member.user.tag}`);
   } catch (error) {
     console.error('Error sending welcome message:', error.message);

@@ -9,13 +9,13 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const { generateText, logApiError } = require('../ai');
-const { MOD_CHANNEL_ID } = require('../config');
+const { getGuildChannel } = require('../guildSettings');
 const { getAuthorName, getDisplayName, describeMessage, truncate } = require('../utils');
 
 const REPORT_COMMAND = 'Laporkan ke mod';
 const PENDING_TTL_MS = 15 * 60 * 1000;
 
-const SUMMARY_SYSTEM_PROMPT = `Kamu membantu moderator server Discord komunitas Indonesia YoiGan!.
+const SUMMARY_SYSTEM_PROMPT = `Kamu membantu moderator sebuah server Discord komunitas Indonesia.
 Diberi pesan yang dilaporkan member dan alasan laporannya, tulis 1-2 kalimat singkat dalam Bahasa Indonesia:
 kategori masalahnya (misalnya spam, kata kasar, pelecehan, NSFW, penipuan, atau tidak jelas melanggar) dan seberapa serius menurutmu (rendah/sedang/tinggi).
 Jangan mengambil keputusan untuk moderator.`;
@@ -81,10 +81,9 @@ async function handleReportModal(interaction) {
   const { message } = entry;
   const reason = interaction.fields.getTextInputValue('reason')?.trim() || null;
 
-  const modChannel = await interaction.client.channels.fetch(MOD_CHANNEL_ID).catch(() => null);
+  const modChannel = getGuildChannel(interaction.client, interaction.guildId, 'modChannelId');
   if (!modChannel) {
-    console.error('Report: bot cannot see the mod channel');
-    await interaction.editReply('Maaf, laporan belum bisa dikirim (bot tidak punya akses ke channel mod). Kabari admin langsung ya.');
+    await interaction.editReply('Maaf, channel mod belum diatur di server ini (admin bisa atur di `/pengaturan`). Kabari admin langsung ya.');
     return;
   }
 

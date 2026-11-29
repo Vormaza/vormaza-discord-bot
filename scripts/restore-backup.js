@@ -16,17 +16,25 @@ if (!backupPath) {
 }
 
 const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const { YOIGAN_GUILD_ID } = require('../src/config');
+const { LEGACY_YOIGAN_FILES } = require('../src/storage');
 const backup = JSON.parse(zlib.gunzipSync(fs.readFileSync(backupPath)).toString('utf8'));
 fs.mkdirSync(dataDir, { recursive: true });
 
+// "activity.json" (old backups) or "guilds/<serverId>/activity.json"
+const SAFE_NAME = /^(?:guilds\/\d{15,25}\/)?[a-z0-9-]+\.json$/;
+
 for (const [name, content] of Object.entries(backup.files)) {
-  if (path.basename(name) !== name || !name.endsWith('.json')) {
+  if (!SAFE_NAME.test(name)) {
     console.warn(`Skipped suspicious file name: ${name}`);
     continue;
   }
-  const target = path.join(dataDir, name);
+  // Backups from before data was split per server: YoiGan's files go into YoiGan's folder
+  const relative = LEGACY_YOIGAN_FILES.includes(name) ? `guilds/${YOIGAN_GUILD_ID}/${name}` : name;
+  const target = path.join(dataDir, relative);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
   if (fs.existsSync(target)) fs.copyFileSync(target, `${target}.before-restore`);
   fs.writeFileSync(target, JSON.stringify(content, null, 2));
-  console.log(`Restored ${name}`);
+  console.log(`Restored ${relative}`);
 }
 console.log(`Done. Backup from ${backup.createdAt} restored to ${dataDir}`);

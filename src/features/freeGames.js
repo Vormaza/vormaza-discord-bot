@@ -1,8 +1,8 @@
-// Free games alert: games that are free to keep on Epic, Steam, and GOG are posted in #general.
+// Free games alert: games that are free to keep on Epic, Steam, and GOG are posted in each server's general channel.
 // Data from the GamerPower API (no AI, no Claude credits). Checked every 2 hours.
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { WELCOME_CHANNEL_ID } = require('../config');
+const { createGuildStore } = require('../storage');
+const { getGuildChannel, allGuildIds } = require('../guildSettings');
 const { discordTime } = require('../time');
 const { truncate } = require('../utils');
 
@@ -18,10 +18,10 @@ const STORE_STYLES = [
   { match: /gog/i, name: 'GOG', color: 0x86328a },
 ];
 
-const state = loadJson('free-games.json', { posted: {} });
+const store = createGuildStore('free-games.json', () => ({ posted: {} }));
 
-function save() {
-  return saveJson('free-games.json', state).catch((error) => console.error('Error saving free games:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving free games:', error.message));
 }
 
 // "2026-12-03 23:59:00" (UTC) -> timestamp, or null for "N/A"
@@ -82,18 +82,23 @@ async function checkFreeGames(client) {
     return;
   }
 
+  for (const guildId of allGuildIds(client)) {
+    const channel = getGuildChannel(client, guildId, 'generalChannelId');
+    if (channel) await postFreeGames(guildId, channel, games);
+  }
+}
+
+async function postFreeGames(guildId, channel, games) {
+  const state = store.get(guildId);
   const fresh = games.filter((game) => !state.posted[game.id]).slice(0, MAX_PER_POST);
   const now = Date.now();
   for (const [id, postedAt] of Object.entries(state.posted)) {
     if (now - postedAt > FORGET_AFTER_MS) delete state.posted[id];
   }
   if (!fresh.length) {
-    await save();
+    await save(guildId);
     return;
   }
-
-  const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
-  if (!channel) return;
 
   const buttons = new ActionRowBuilder().addComponents(
     fresh.map((game) => new ButtonBuilder()
@@ -110,8 +115,8 @@ async function checkFreeGames(client) {
       allowedMentions: { parse: [] },
     });
     for (const game of fresh) state.posted[game.id] = now;
-    await save();
-    console.log(`🎁 Posted ${fresh.length} free game(s): ${fresh.map((g) => cleanTitle(g.title)).join(', ')}`);
+    await save(guildId);
+    console.log(`🎁 Posted ${fresh.length} free game(s) (${guildId}): ${fresh.map((g) => cleanTitle(g.title)).join(', ')}`);
   } catch (error) {
     console.error('Error posting free games:', error.message);
   }

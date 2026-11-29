@@ -14,7 +14,7 @@ const TRANSLATE_SYSTEM_PROMPT = `Kamu penerjemah untuk komunitas Discord Indones
 - Pertahankan nada, slang, dan emoji. Jangan terjemahkan nama orang, nama game, mention, atau link.
 - Tulis HANYA hasil terjemahannya, tanpa penjelasan atau tanda kutip.`;
 
-const EXPLAIN_SYSTEM_PROMPT = `Kamu membantu member komunitas Discord YoiGan! memahami sebuah pesan.
+const EXPLAIN_SYSTEM_PROMPT = `Kamu membantu member sebuah komunitas Discord Indonesia memahami sebuah pesan.
 - Jelaskan maksud pesan dalam Bahasa Indonesia yang santai dan mudah dipahami.
 - Jelaskan istilah teknis, slang, singkatan, atau referensi (game, meme, budaya internet) yang ada di pesan.
 - Kalau ada gambar, jelaskan juga isi gambarnya yang relevan.

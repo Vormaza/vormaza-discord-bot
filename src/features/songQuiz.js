@@ -13,7 +13,7 @@ const {
   joinVoiceChannel,
 } = require('@discordjs/voice');
 const { generateJson, logApiError } = require('../ai');
-const { MINIGAMES_CHANNEL_ID, YTDLP_PATH, FFMPEG_PATH } = require('../config');
+const { YTDLP_PATH, FFMPEG_PATH } = require('../config');
 const { getDisplayName, isBotMentioned } = require('../utils');
 const music = require('./music');
 const games = require('./games');
@@ -241,10 +241,7 @@ async function handleSongQuizMessage(message, client) {
 // ── Commands ──────────────────────────────────────────────
 
 async function handleStart(interaction) {
-  if (interaction.channelId !== MINIGAMES_CHANNEL_ID) {
-    await interaction.reply({ content: `Tebak Lagu dimainkan di <#${MINIGAMES_CHANNEL_ID}> ya.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
+  if (!(await require('./games').checkMinigameChannel(interaction))) return;
   const voiceChannel = interaction.member?.voice?.channel;
   if (!voiceChannel) {
     await interaction.reply({ content: 'Masuk ke voice channel dulu, lagunya diputar di sana 🎧', flags: MessageFlags.Ephemeral });

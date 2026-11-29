@@ -1,8 +1,8 @@
-// /saran: members post suggestions to #feedback, others vote with 👍/👎,
-// and admins set a status (accepted, in progress, done, rejected). Saved to data/suggestions.json.
+// /saran: members post suggestions to the server's suggestion channel, others vote with 👍/👎,
+// and admins set a status (accepted, in progress, done, rejected). Per server (data/guilds/<id>/suggestions.json).
 const { EmbedBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { FEEDBACK_CHANNEL_ID, YOIGAN_GUILD_ID } = require('../config');
+const { createGuildStore } = require('../storage');
+const { getGuildChannel } = require('../guildSettings');
 const { getDisplayName, truncate } = require('../utils');
 
 const DATA_FILE = 'suggestions.json';
@@ -19,11 +19,11 @@ const STATUS_CHOICES = Object.entries(STATUSES)
   .filter(([value]) => value !== 'menunggu')
   .map(([value, { label }]) => ({ name: label, value }));
 
-const data = loadJson(DATA_FILE, { nextId: 1, items: {} });
-const lastPostByUser = new Map();
+const store = createGuildStore(DATA_FILE, () => ({ nextId: 1, items: {} }));
+const lastPostByUser = new Map(); // `${guildId}:${userId}` -> timestamp
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving suggestions:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving suggestions:', error.message));
 }
 
 function buildEmbed(suggestion) {
@@ -40,8 +40,11 @@ function buildEmbed(suggestion) {
 }
 
 async function handleSubmit(interaction) {
+  const { guildId } = interaction;
+  const data = store.get(guildId);
+  const cooldownKey = `${guildId}:${interaction.user.id}`;
   const text = interaction.options.getString('isi').trim();
-  const waitMs = (lastPostByUser.get(interaction.user.id) ?? 0) + COOLDOWN_MS - Date.now();
+  const waitMs = (lastPostByUser.get(cooldownKey) ?? 0) + COOLDOWN_MS - Date.now();
   if (waitMs > 0) {
     await interaction.reply({
       content: `Tunggu ${Math.ceil(waitMs / 1000)} detik lagi sebelum mengirim saran berikutnya ya.`,
@@ -50,9 +53,9 @@ async function handleSubmit(interaction) {
     return;
   }
 
-  const channel = await interaction.client.channels.fetch(FEEDBACK_CHANNEL_ID).catch(() => null);
+  const channel = getGuildChannel(interaction.client, guildId, 'feedbackChannelId');
   if (!channel) {
-    await interaction.reply({ content: 'Channel saran tidak ditemukan. Kabari admin ya.', flags: MessageFlags.Ephemeral });
+    await interaction.reply({ content: 'Channel saran belum diatur di server ini. Admin bisa mengaturnya di `/pengaturan`.', flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -83,8 +86,8 @@ async function handleSubmit(interaction) {
 
   suggestion.messageId = message.id;
   data.items[suggestion.id] = suggestion;
-  lastPostByUser.set(interaction.user.id, Date.now());
-  await save();
+  lastPostByUser.set(cooldownKey, Date.now());
+  await save(guildId);
 
   await interaction.reply({
     content: `💡 Makasih! Saranmu sudah diposting sebagai **#${suggestion.id}** di ${channel}: ${message.url}`,
@@ -98,6 +101,7 @@ async function handleRespond(interaction) {
     return;
   }
 
+  const data = store.get(interaction.guildId);
   const id = interaction.options.getInteger('nomor');
   const suggestion = data.items[id];
   if (!suggestion) {
@@ -107,7 +111,7 @@ async function handleRespond(interaction) {
 
   suggestion.status = interaction.options.getString('status');
   suggestion.note = interaction.options.getString('catatan')?.trim() || null;
-  await save();
+  await save(interaction.guildId);
 
   const channel = await interaction.client.channels.fetch(suggestion.channelId).catch(() => null);
   const message = await channel?.messages.fetch(suggestion.messageId).catch(() => null);
@@ -123,10 +127,6 @@ async function handleRespond(interaction) {
 }
 
 async function handleSaran(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Kotak saran cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return undefined;
-  }
   const sub = interaction.options.getSubcommand();
   if (sub === 'kirim') return handleSubmit(interaction);
   if (sub === 'tanggapi') return handleRespond(interaction);
@@ -134,8 +134,8 @@ async function handleSaran(interaction) {
 }
 
 // For the monthly report: suggestions nobody has responded to yet
-function getPendingCount() {
-  return Object.values(data.items).filter((s) => s.status === 'menunggu').length;
+function getPendingCount(guildId) {
+  return Object.values(store.get(guildId).items).filter((s) => s.status === 'menunggu').length;
 }
 
 module.exports = { handleSaran, STATUS_CHOICES, getPendingCount };

@@ -35,7 +35,8 @@ const { handleWishlist } = require('./features/wishlist');
 const { handleMabar, handleMabarButton } = require('./features/mabar');
 const { handleConfess } = require('./features/confessions');
 const { handleGuardButton } = require('./features/guard');
-const { MINIGAMES_CHANNEL_ID, BUMP_CHANNEL_ID, WELCOME_CHANNEL_ID } = require('./config');
+const { getSetting } = require('./guildSettings');
+const { handlePengaturan, CHANNEL_CHOICES, ROLE_CHOICES } = require('./features/settingsCommand');
 
 const categoryOption = (option) => option
   .setName('kategori')
@@ -85,7 +86,7 @@ const COMMAND_DEFINITIONS = [
       .setRequired(true)),
   new SlashCommandBuilder()
     .setName('profil')
-    .setDescription('Lihat kartu profil member YoiGan')
+    .setDescription('Lihat kartu profil member')
     .addUserOption((option) => option
       .setName('member')
       .setDescription('Member lain (kosongkan untuk dirimu sendiri)')),
@@ -97,7 +98,7 @@ const COMMAND_DEFINITIONS = [
     .setDescription('Check-in mingguan: jaga streak dan lihat aktivitasmu minggu ini'),
   new SlashCommandBuilder()
     .setName('wrapped')
-    .setDescription('YoiGan Wrapped: rekap setahunmu di YoiGan')
+    .setDescription('Wrapped: rekap setahunmu di server ini')
     .addUserOption((option) => option
       .setName('member')
       .setDescription('Member lain (kosongkan untuk dirimu sendiri)'))
@@ -182,6 +183,36 @@ const COMMAND_DEFINITIONS = [
         .setMinValue(1)
         .setRequired(true))),
   new SlashCommandBuilder()
+    .setName('pengaturan')
+    .setDescription('Atur channel dan role ChatVM untuk server ini (khusus admin)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((sub) => sub
+      .setName('lihat')
+      .setDescription('Lihat pengaturan server ini'))
+    .addSubcommand((sub) => sub
+      .setName('channel')
+      .setDescription('Atur channel untuk fitur tertentu (kosongkan channel untuk menghapus)')
+      .addStringOption((option) => option
+        .setName('jenis')
+        .setDescription('Untuk fitur apa')
+        .addChoices(...CHANNEL_CHOICES)
+        .setRequired(true))
+      .addChannelOption((option) => option
+        .setName('channel')
+        .setDescription('Channel-nya (kosongkan untuk menghapus)')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
+    .addSubcommand((sub) => sub
+      .setName('role')
+      .setDescription('Atur role untuk fitur tertentu (kosongkan role untuk menghapus)')
+      .addStringOption((option) => option
+        .setName('jenis')
+        .setDescription('Untuk fitur apa')
+        .addChoices(...ROLE_CHOICES)
+        .setRequired(true))
+      .addRoleOption((option) => option
+        .setName('role')
+        .setDescription('Role-nya (kosongkan untuk menghapus)'))),
+  new SlashCommandBuilder()
     .setName('halloffame')
     .setDescription('Daftar pemenang Member of the Week'),
   new SlashCommandBuilder()
@@ -221,7 +252,7 @@ const COMMAND_DEFINITIONS = [
     .setDescription('Lihat hari libur & hari besar terdekat'),
   new SlashCommandBuilder()
     .setName('saran')
-    .setDescription('Kotak saran untuk server YoiGan!')
+    .setDescription('Kotak saran untuk server ini')
     .addSubcommand((sub) => sub
       .setName('kirim')
       .setDescription('Kirim saran, nanti diposting di #feedback untuk di-vote')
@@ -424,7 +455,7 @@ const COMMAND_DEFINITIONS = [
         .setMaxLength(1000))
       .addStringOption((option) => option
         .setName('lokasi')
-        .setDescription('Contoh: Voice Mabar, Minecraft SMP (default: Discord YoiGan!)')
+        .setDescription('Contoh: Voice Mabar, Minecraft SMP (default: Discord server ini)')
         .setMaxLength(100))
       .addChannelOption((option) => option
         .setName('channel')
@@ -482,14 +513,21 @@ const COMMAND_DEFINITIONS = [
 ].map((command) => command.setContexts(InteractionContextType.Guild).toJSON());
 
 async function handleHelp(interaction) {
+  const serverName = interaction.guild?.name ?? 'Discord';
+  // "<#id>" for a channel this server has set, otherwise a plain description
+  const channel = (key, fallback) => {
+    const id = interaction.guildId ? getSetting(interaction.guildId, key) : null;
+    return id ? `<#${id}>` : fallback;
+  };
+  const general = channel('generalChannelId', 'channel umum');
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
-    .setTitle('🤖 ChatVM — Bot YoiGan!')
-    .setDescription('Bot asisten khusus server YoiGan!. Ini yang bisa aku lakukan:')
+    .setTitle(`🤖 ChatVM — ${serverName}`)
+    .setDescription(`Bot asisten server ${serverName}. Ini yang bisa aku lakukan:`)
     .addFields(
       {
         name: '💬 Ngobrol',
-        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel YoiGan.',
+        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel server ini.',
       },
       {
         name: '🪪 /profil, 🏅 /lencana & 🏛️ /halloffame',
@@ -497,7 +535,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🔥 /daily, /weekly & 🎁 /wrapped',
-        value: '`/daily` check-in harian (plus ramalan iseng) dan `/weekly` check-in mingguan. Jangan bolong biar streak-nya jalan dan dapat lencana. `/wrapped` rekap setahunmu di YoiGan; rekap server keluar tiap 31 Desember.',
+        value: '`/daily` check-in harian (plus ramalan iseng) dan `/weekly` check-in mingguan. Jangan bolong biar streak-nya jalan dan dapat lencana. `/wrapped` rekap setahunmu di server ini; rekap server keluar tiap 31 Desember.',
       },
       {
         name: '💡 /saran, 🤫 /confess & 🚩 Laporkan ke mod',
@@ -521,7 +559,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎮 Minigame',
-        value: `Di <#${MINIGAMES_CHANNEL_ID}>:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
+        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
       },
       {
         name: '🌐 Klik kanan pesan → Apps',
@@ -529,7 +567,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🏆 Member of the Week',
-        value: `Setiap Senin jam 00.00 WIB, member paling aktif di chat dan voice minggu itu diumumkan di <#${WELCOME_CHANNEL_ID}> (plus rekap server dan topik obrolan minggu itu) dan dapat role Member of the Week. Cek posisimu pakai \`/aktivitas\`.`,
+        value: `Setiap Senin jam 00.00 WIB, member paling aktif di chat dan voice minggu itu diumumkan di ${general} (plus rekap server dan topik obrolan minggu itu) dan dapat role Member of the Week. Cek posisimu pakai \`/aktivitas\`.`,
       },
       {
         name: '💤 /afk & 📅 /harilibur',
@@ -541,7 +579,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎂 /ultah',
-        value: `Isi tanggal ulang tahunmu pakai \`/ultah set\`, nanti aku ucapkan di <#${WELCOME_CHANNEL_ID}>. Member yang genap setahun (atau lebih) di YoiGan juga dapat ucapan anniversary.`,
+        value: `Isi tanggal ulang tahunmu pakai \`/ultah set\`, nanti aku ucapkan di ${general}. Member yang genap setahun (atau lebih) di server ini juga dapat ucapan anniversary.`,
       },
       {
         name: '📅 /event',
@@ -549,11 +587,11 @@ async function handleHelp(interaction) {
       },
       {
         name: '🔔 Pengingat bump',
-        value: `Aku ngingetin di <#${BUMP_CHANNEL_ID}> 2 jam setelah \`/bump\` DISBOARD berhasil.`,
+        value: `Aku ngingetin di ${channel('bumpChannelId', 'channel bump')} 2 jam setelah \`/bump\` DISBOARD berhasil.`,
       },
       {
         name: '👋 Sambutan',
-        value: `Member baru disambut dan member yang keluar dipamitin di <#${WELCOME_CHANNEL_ID}>.`,
+        value: `Member baru disambut dan member yang keluar dipamitin di ${general}. Admin mengatur channel-channel ini di \`/pengaturan\`.`,
       },
       { name: '🏓 /ping', value: 'Cek aku masih hidup atau tidak.' },
     )
@@ -600,6 +638,7 @@ const COMMAND_HANDLERS = {
   mabar: handleMabar,
   sambungkata: games.startSambungKata,
   confess: handleConfess,
+  pengaturan: handlePengaturan,
 };
 
 async function registerCommands(client) {

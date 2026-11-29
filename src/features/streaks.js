@@ -1,17 +1,16 @@
 // /daily and /weekly check-ins with streaks. Missing a day (or a week) resets the streak.
 // Daily check-ins get a short AI "ramalan"; weekly ones show the member's week so far.
-// Saved to data/streaks.json; best streaks feed the achievements.
+// Per server (data/guilds/<id>/streaks.json); best streaks feed the achievements.
 const { EmbedBuilder, MessageFlags } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
+const { createGuildStore } = require('../storage');
 const { generateText, logApiError } = require('../ai');
-const { YOIGAN_GUILD_ID } = require('../config');
 const { getDisplayName, getRandomItem } = require('../utils');
 const { getWibDateKey, getWibParts, wibToTimestamp, discordTime, DAY_MS } = require('../time');
 
 const DATA_FILE = 'streaks.json';
 const WEEK_MS = 7 * DAY_MS;
 
-const FORTUNE_PROMPT = `Kamu ChatVM, bot server Discord Indonesia YoiGan!.
+const fortunePrompt = (serverName) => `Kamu ChatVM, bot server Discord Indonesia "${serverName}".
 Tulis "ramalan hari ini" untuk satu member: 1–2 kalimat santai, lucu, positif, bertema gaming atau nongkrong.
 Jangan cringe, jangan pakai tanda kutip, jangan menyebut dirimu AI. Bahasa Indonesia gaul yang wajar.`;
 
@@ -24,9 +23,10 @@ const FALLBACK_FORTUNES = [
   'Hari ini kamu bakal nemu loot bagus. Di game ya, bukan di kulkas.',
 ];
 
-const data = loadJson(DATA_FILE, { users: {} });
+const store = createGuildStore(DATA_FILE, () => ({ users: {} }));
 
-function getUser(userId) {
+function getUser(guildId, userId) {
+  const data = store.get(guildId);
   data.users[userId] ??= {
     daily: { last: null, current: 0, best: 0, total: 0 },
     weekly: { last: null, current: 0, best: 0, total: 0 },
@@ -34,8 +34,8 @@ function getUser(userId) {
   return data.users[userId];
 }
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving streaks:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving streaks:', error.message));
 }
 
 const weekKey = (timestamp = Date.now()) => require('./activity').getWeekKey(timestamp);
@@ -68,9 +68,9 @@ function streakFlames(n) {
   return '✨';
 }
 
-async function getFortune(name) {
+async function getFortune(name, serverName) {
   try {
-    const text = await generateText({ system: FORTUNE_PROMPT, content: `Nama member: ${name}`, maxTokens: 200 });
+    const text = await generateText({ system: fortunePrompt(serverName), content: `Nama member: ${name}`, maxTokens: 200 });
     if (text) return text.slice(0, 300);
   } catch (error) {
     logApiError('daily fortune', error);
@@ -79,14 +79,14 @@ async function getFortune(name) {
 }
 
 async function checkGuild(interaction) {
-  if (interaction.guildId === YOIGAN_GUILD_ID) return true;
-  await interaction.reply({ content: 'Check-in cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
+  if (interaction.guildId) return true;
+  await interaction.reply({ content: 'Check-in cuma bisa di server.', flags: MessageFlags.Ephemeral });
   return false;
 }
 
 async function handleDaily(interaction) {
   if (!(await checkGuild(interaction))) return;
-  const entry = getUser(interaction.user.id).daily;
+  const entry = getUser(interaction.guildId, interaction.user.id).daily;
   const today = getWibDateKey();
   const result = claim(entry, today, getWibDateKey(Date.now() - DAY_MS));
 
@@ -97,11 +97,11 @@ async function handleDaily(interaction) {
     });
     return;
   }
-  await save();
+  await save(interaction.guildId);
   await interaction.deferReply();
 
   const name = getDisplayName(interaction.member, interaction.user);
-  const fortune = await getFortune(name);
+  const fortune = await getFortune(name, interaction.guild?.name ?? 'Discord');
   const embed = new EmbedBuilder()
     .setColor(0xf39c12)
     .setAuthor({ name: `Check-in harian ${name}`, iconURL: interaction.user.displayAvatarURL() })
@@ -114,7 +114,7 @@ async function handleDaily(interaction) {
 
 async function handleWeekly(interaction) {
   if (!(await checkGuild(interaction))) return;
-  const entry = getUser(interaction.user.id).weekly;
+  const entry = getUser(interaction.guildId, interaction.user.id).weekly;
   const result = claim(entry, weekKey(), weekKey(Date.now() - WEEK_MS));
 
   if (!result) {
@@ -124,10 +124,10 @@ async function handleWeekly(interaction) {
     });
     return;
   }
-  await save();
+  await save(interaction.guildId);
 
   const name = getDisplayName(interaction.member, interaction.user);
-  const week = require('./activity').getMotwStats(interaction.user.id);
+  const week = require('./activity').getMotwStats(interaction.guildId, interaction.user.id);
   const rank = week.weekRank ? `#${week.weekRank} dari ${week.weekRankedCount}` : 'belum masuk peringkat';
   const embed = new EmbedBuilder()
     .setColor(0x9b59b6)
@@ -144,8 +144,8 @@ async function handleWeekly(interaction) {
 }
 
 // Current streak only counts if it hasn't already lapsed
-function getStreakStats(userId) {
-  const user = data.users[userId];
+function getStreakStats(guildId, userId) {
+  const user = store.get(guildId).users[userId];
   const daily = user?.daily;
   const weekly = user?.weekly;
   const dailyAlive = daily && [getWibDateKey(), getWibDateKey(Date.now() - DAY_MS)].includes(daily.last);

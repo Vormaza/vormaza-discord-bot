@@ -1,10 +1,10 @@
-// YoiGan Wrapped: a year-in-review.
-// - /wrapped [member] [tahun]: a member's year (messages, voice, best month, top song, awards) + an AI nickname
-// - Server Wrapped: posted in #general on 31 December at 20:00 WIB
+// Wrapped: a year-in-review, per server.
+// - /wrapped [member] [tahun]: a member's year in this server (messages, voice, best month, top song, awards) + an AI nickname
+// - Server Wrapped: posted in the server's general channel on 31 December at 20:00 WIB
 const { EmbedBuilder, MessageFlags } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
+const { createGuildStore } = require('../storage');
 const { generateJson, logApiError } = require('../ai');
-const { YOIGAN_GUILD_ID, WELCOME_CHANNEL_ID } = require('../config');
+const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
 const { getDisplayName, truncate } = require('../utils');
 const { getWibParts, MONTH_NAMES } = require('../time');
 const activity = require('./activity');
@@ -18,7 +18,7 @@ const formatNumber = (n) => n.toLocaleString('id-ID');
 const formatHours = (minutes) => `${formatNumber(Math.round(minutes / 60))} jam`;
 const monthName = (mm) => MONTH_NAMES[Number(mm) - 1];
 
-const MEMBER_PROMPT = `Kamu ChatVM, bot server Discord Indonesia YoiGan!. Buat "Wrapped" tahunan untuk satu member dari statistik JSON.
+const memberPrompt = (serverName) => `Kamu ChatVM, bot server Discord Indonesia "${serverName}". Buat "Wrapped" tahunan untuk satu member dari statistik JSON.
 - nickname: julukan lucu 2–4 kata yang cocok dengan datanya (contoh gaya: "Penunggu Voice Malam", "Raja Trivia"). Jangan menghina.
 - summary: 2 kalimat santai Bahasa Indonesia, sebut 1–2 angka paling menarik. Jangan cringe, jangan mengarang data.`;
 
@@ -29,12 +29,12 @@ const MEMBER_SCHEMA = {
   additionalProperties: false,
 };
 
-const SERVER_PROMPT = `Kamu ChatVM, bot server Discord Indonesia YoiGan!. Tulis rangkuman akhir tahun untuk seluruh member.
+const serverPrompt = (serverName) => `Kamu ChatVM, bot server Discord Indonesia "${serverName}". Tulis rangkuman akhir tahun untuk seluruh member.
 Diberi statistik setahun dan daftar topik obrolan mingguan. Tulis 3–4 kalimat Bahasa Indonesia yang hangat dan santai:
 apa yang paling diobrolin, momen/angka yang menonjol, dan ucapan terima kasih + semangat buat tahun depan.
 Jangan cringe, jangan mengarang data, maksimal sekitar 700 karakter. Teks biasa tanpa judul.`;
 
-const state = loadJson(STATE_FILE, { lastServerYear: null });
+const stateStore = createGuildStore(STATE_FILE, () => ({ lastServerYear: null }));
 
 // The month with the highest activity score for a member's year entry
 function bestMonth(entry) {
@@ -56,8 +56,8 @@ function yearRanking(yearData) {
     .sort((a, b) => b.score - a.score);
 }
 
-function collectMemberStats(userId, year) {
-  const yearData = activity.getYearData(String(year));
+function collectMemberStats(guildId, userId, year) {
+  const yearData = activity.getYearData(guildId, String(year));
   const entry = yearData?.users?.[userId];
   if (!entry) return null;
 
@@ -73,11 +73,11 @@ function collectMemberStats(userId, year) {
     bestMonth: bestMonth(entry),
     topSong: topEntry(yearData.userSongs?.[userId]),
     songsRequested: Object.values(yearData.userSongs?.[userId] ?? {}).reduce((a, b) => a + b, 0),
-    motwWins: activity.getHistory().filter((h) => h.userId === userId && h.week.startsWith(`${year}-`)).length,
-    motmWins: activity.getMonthHistory().filter((h) => h.userId === userId && h.month.startsWith(`${year}-`)).length,
-    minigamePoints: require('./games').getYearPoints(userId, year),
-    dailyBest: require('./streaks').getStreakStats(userId).dailyBest,
-    badges: require('./achievements').getEarnedBadges(userId).length,
+    motwWins: activity.getHistory(guildId).filter((h) => h.userId === userId && h.week.startsWith(`${year}-`)).length,
+    motmWins: activity.getMonthHistory(guildId).filter((h) => h.userId === userId && h.month.startsWith(`${year}-`)).length,
+    minigamePoints: require('./games').getYearPoints(guildId, userId, year),
+    dailyBest: require('./streaks').getStreakStats(guildId, userId).dailyBest,
+    badges: require('./achievements').getEarnedBadges(guildId, userId).length,
     rank,
     rankedMembers: ranking.length,
     topPercent,
@@ -90,20 +90,15 @@ function isYearFinished(year) {
 }
 
 async function handleWrapped(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Wrapped cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return;
-  }
-
   const user = interaction.options.getUser('member') ?? interaction.user;
   const member = interaction.options.getMember('member') ?? (user.id === interaction.user.id ? interaction.member : null);
   const now = getWibParts();
   // Early January still shows last year's Wrapped by default
   const year = interaction.options.getInteger('tahun') ?? (now.month === 1 && now.day <= 15 ? now.year - 1 : now.year);
-  const stats = collectMemberStats(user.id, year);
+  const stats = collectMemberStats(interaction.guildId, user.id, year);
 
   if (!stats) {
-    const note = year < FIRST_YEAR ? ` Data aktivitas baru dicatat sejak 28 Nov ${FIRST_YEAR}.` : '';
+    const note = year < FIRST_YEAR ? ` Data aktivitas baru dicatat sejak ${FIRST_YEAR}.` : '';
     await interaction.reply({
       content: `Belum ada data ${user.id === interaction.user.id ? 'kamu' : 'member itu'} di tahun ${year}.${note}`,
       flags: MessageFlags.Ephemeral,
@@ -115,7 +110,7 @@ async function handleWrapped(interaction) {
   let ai = null;
   try {
     ai = await generateJson({
-      system: MEMBER_PROMPT,
+      system: memberPrompt(interaction.guild.name),
       content: JSON.stringify({ ...stats, voiceHours: Math.round(stats.voiceMinutes / 60) }),
       schema: MEMBER_SCHEMA,
       maxTokens: 512,
@@ -138,26 +133,27 @@ async function handleWrapped(interaction) {
 
   const embed = new EmbedBuilder()
     .setColor(0xe91e63)
-    .setAuthor({ name: `YoiGan Wrapped ${year}${isYearFinished(year) ? '' : ' (sejauh ini)'}`, iconURL: user.displayAvatarURL() })
+    .setAuthor({ name: `${interaction.guild.name} Wrapped ${year}${isYearFinished(year) ? '' : ' (sejauh ini)'}`, iconURL: user.displayAvatarURL() })
     .setTitle(ai?.nickname ? `${getDisplayName(member, user)}: "${truncate(ai.nickname, 60)}"` : getDisplayName(member, user))
     .setDescription([ai?.summary && truncate(ai.summary, 400), lines.join('\n')].filter(Boolean).join('\n\n'))
-    .setFooter({ text: year === FIRST_YEAR ? 'Data dicatat sejak 28 Nov 2026' : 'Lihat punyamu dengan /wrapped' });
+    .setFooter({ text: 'Dihitung dari aktivitas di server ini • lihat punyamu dengan /wrapped' });
 
   await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
-async function buildServerWrapped(client, year) {
-  const yearData = activity.getYearData(String(year));
+async function buildServerWrapped(client, guildId, year) {
+  const yearData = activity.getYearData(guildId, String(year));
   if (!yearData) return null;
 
-  const guild = client.guilds.cache.get(YOIGAN_GUILD_ID);
+  const guild = client.guilds.cache.get(guildId);
+  const serverName = guild?.name ?? 'server ini';
   const totals = yearData.totals ?? {};
   const ranking = yearRanking(yearData);
   const topSong = topEntry(yearData.songs);
   const topChannel = topEntry(totals.channels);
   const busiestHour = topEntry(totals.hours);
-  const motw = activity.getHistory().filter((h) => h.week.startsWith(`${year}-`));
-  const topics = Object.entries(activity.getWeeklyTopics())
+  const motw = activity.getHistory(guildId).filter((h) => h.week.startsWith(`${year}-`));
+  const topics = Object.entries(activity.getWeeklyTopics(guildId))
     .filter(([week]) => week.startsWith(`${year}-`))
     .map(([, text]) => text);
 
@@ -165,10 +161,10 @@ async function buildServerWrapped(client, year) {
   const pad = (h) => String(Number(h) % 24).padStart(2, '0');
   const embed = new EmbedBuilder()
     .setColor(0xe91e63)
-    .setTitle(`🎉 YoiGan Wrapped ${year}`)
+    .setTitle(`🎉 ${serverName} Wrapped ${year}`)
     .addFields(
       {
-        name: '📊 Setahun di YoiGan!',
+        name: `📊 Setahun di ${serverName}`,
         value: [
           `💬 ${formatNumber(totals.messages ?? 0)} pesan`,
           `🎙️ ${formatHours(totals.voiceMinutes ?? 0)} ngobrol di voice`,
@@ -196,7 +192,7 @@ async function buildServerWrapped(client, year) {
 
   try {
     const { summary } = await generateJson({
-      system: SERVER_PROMPT,
+      system: serverPrompt(serverName),
       content: JSON.stringify({
         year,
         messages: totals.messages ?? 0,
@@ -220,16 +216,20 @@ async function buildServerWrapped(client, year) {
 async function checkServerWrapped(client) {
   const now = getWibParts();
   if (now.month !== 12 || now.day !== 31 || now.hour < SERVER_WRAPPED_HOUR_WIB) return;
-  if (state.lastServerYear === now.year) return;
 
-  state.lastServerYear = now.year;
-  await saveJson(STATE_FILE, state).catch(() => {});
-  const embed = await buildServerWrapped(client, now.year);
-  if (!embed) return;
-  const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
-  await channel?.send({ content: '🎉 Rekap setahun YoiGan! sudah keluar!', embeds: [embed], allowedMentions: { parse: [] } })
-    .then(() => console.log(`🎉 Server Wrapped ${now.year} posted`))
-    .catch((error) => console.error('Error posting server Wrapped:', error.message));
+  for (const guildId of allGuildIds(client)) {
+    const state = stateStore.get(guildId);
+    if (state.lastServerYear === now.year || !getSetting(guildId, 'generalChannelId')) continue;
+
+    state.lastServerYear = now.year;
+    await stateStore.save(guildId).catch(() => {});
+    const embed = await buildServerWrapped(client, guildId, now.year);
+    const channel = getGuildChannel(client, guildId, 'generalChannelId');
+    if (!embed || !channel) continue;
+    await channel.send({ content: `🎉 Rekap setahun ${channel.guild.name} sudah keluar!`, embeds: [embed], allowedMentions: { parse: [] } })
+      .then(() => console.log(`🎉 Server Wrapped ${now.year} posted (${guildId})`))
+      .catch((error) => console.error('Error posting server Wrapped:', error.message));
+  }
 }
 
 function startWrapped(client) {

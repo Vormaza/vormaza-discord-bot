@@ -192,7 +192,7 @@ async function renderProfileCard(card) {
   ctx.font = '14px "Poppins"';
   ctx.fillStyle = COLORS.muted;
   ctx.textAlign = 'right';
-  ctx.fillText('YoiGan!', WIDTH - PAD, HEIGHT - 18);
+  ctx.fillText(fitText(ctx, cleanText(card.serverName ?? ''), 400, 'Poppins', 14, 12), WIDTH - PAD, HEIGHT - 18);
 
   return canvas.encode('png');
 }

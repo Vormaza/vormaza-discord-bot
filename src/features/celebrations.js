@@ -1,8 +1,9 @@
-// Birthdays (/ultah) and join anniversaries, announced in #general every day at 08:00 WIB.
-// Birthdays are saved to data/celebrations.json (day + month only, no birth year).
+// Birthdays (/ultah) and join anniversaries, announced in each server's general channel at 08:00 WIB.
+// Birthdays are per server (data/guilds/<id>/celebrations.json; day + month only, no birth year).
 const { MessageFlags } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { YOIGAN_GUILD_ID, WELCOME_CHANNEL_ID, CELEBRATION_HOUR_WIB } = require('../config');
+const { createGuildStore } = require('../storage');
+const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
+const { CELEBRATION_HOUR_WIB } = require('../config');
 const { getRandomItem, getDisplayName } = require('../utils');
 const {
   getWibParts,
@@ -30,11 +31,11 @@ const BIRTHDAY_MESSAGES = [
   '🎂 Selamat ulang tahun {users}! Have a great day 🎉',
 ];
 
-const data = loadJson(DATA_FILE, { birthdays: {}, lastRunDate: null });
-let running = false;
+const store = createGuildStore(DATA_FILE, () => ({ birthdays: {}, lastRunDate: null }));
+const running = new Set(); // guildIds
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => {
+function save(guildId) {
+  return store.save(guildId).catch((error) => {
     console.error('Error saving celebrations:', error.message);
   });
 }
@@ -65,18 +66,21 @@ async function handleSet(interaction) {
     return;
   }
 
-  data.birthdays[interaction.user.id] = { day, month };
-  await save();
+  store.get(interaction.guildId).birthdays[interaction.user.id] = { day, month };
+  await save(interaction.guildId);
+  const channelId = getSetting(interaction.guildId, 'generalChannelId');
   await interaction.reply({
-    content: `🎂 Oke, ulang tahunmu ${formatBirthday({ day, month })} sudah dicatat. Nanti aku ucapkan di <#${WELCOME_CHANNEL_ID}> jam ${String(CELEBRATION_HOUR_WIB).padStart(2, '0')}.00 WIB!`,
+    content: `🎂 Oke, ulang tahunmu ${formatBirthday({ day, month })} sudah dicatat.`
+      + (channelId ? ` Nanti aku ucapkan di <#${channelId}> jam ${String(CELEBRATION_HOUR_WIB).padStart(2, '0')}.00 WIB!` : ''),
     flags: MessageFlags.Ephemeral,
   });
 }
 
 async function handleRemove(interaction) {
+  const data = store.get(interaction.guildId);
   const existed = Boolean(data.birthdays[interaction.user.id]);
   delete data.birthdays[interaction.user.id];
-  await save();
+  await save(interaction.guildId);
   await interaction.reply({
     content: existed ? '🗑️ Tanggal ulang tahunmu sudah dihapus.' : 'Kamu belum pernah mengisi tanggal ulang tahun.',
     flags: MessageFlags.Ephemeral,
@@ -85,7 +89,7 @@ async function handleRemove(interaction) {
 
 async function handleView(interaction) {
   const user = interaction.options.getUser('member') ?? interaction.user;
-  const birthday = data.birthdays[user.id];
+  const birthday = store.get(interaction.guildId).birthdays[user.id];
   const name = user.id === interaction.user.id
     ? 'Kamu'
     : getDisplayName(interaction.options.getMember('member'), user);
@@ -112,7 +116,7 @@ async function handleList(interaction) {
     return Infinity;
   };
 
-  const upcoming = Object.entries(data.birthdays)
+  const upcoming = Object.entries(store.get(interaction.guildId).birthdays)
     .filter(([id]) => interaction.guild.members.cache.has(id))
     .map(([id, birthday]) => ({ id, birthday, at: nextOccurrence(birthday) }))
     .sort((a, b) => a.at - b.at)
@@ -128,10 +132,6 @@ async function handleList(interaction) {
 }
 
 async function handleUltah(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Fitur ulang tahun cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return undefined;
-  }
   const subcommand = interaction.options.getSubcommand();
   if (subcommand === 'set') return handleSet(interaction);
   if (subcommand === 'hapus') return handleRemove(interaction);
@@ -142,24 +142,25 @@ async function handleUltah(interaction) {
 
 // ── Daily announcement ────────────────────────────────────
 
-function buildAnniversaryMessage(anniversaries) {
+function buildAnniversaryMessage(anniversaries, serverName) {
   if (anniversaries.length === 1) {
     const [{ id, years }] = anniversaries;
-    return `🎉 Hari ini tepat **${years} tahun** <@${id}> gabung di YoiGan! Makasih udah nemenin selama ini.`;
+    return `🎉 Hari ini tepat **${years} tahun** <@${id}> gabung di ${serverName}! Makasih udah nemenin selama ini.`;
   }
 
   const listed = anniversaries.slice(0, MAX_LISTED_ANNIVERSARIES);
   const extra = anniversaries.length - listed.length;
-  return '🎉 **Anniversary di YoiGan hari ini:**\n'
+  return `🎉 **Anniversary di ${serverName} hari ini:**\n`
     + listed.map(({ id, years }) => `• <@${id}> — ${years} tahun`).join('\n')
     + (extra > 0 ? `\n• dan ${extra} member lainnya` : '')
-    + '\nMakasih udah nemenin YoiGan selama ini!';
+    + `\nMakasih udah nemenin ${serverName} selama ini!`;
 }
 
-async function announceToday(client) {
-  const guild = client.guilds.cache.get(YOIGAN_GUILD_ID);
-  const channel = client.channels.cache.get(WELCOME_CHANNEL_ID);
+async function announceToday(client, guildId) {
+  const guild = client.guilds.cache.get(guildId);
+  const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!guild || !channel) return;
+  const data = store.get(guildId);
 
   const members = await guild.members.fetch();
   const today = getWibParts();
@@ -186,45 +187,54 @@ async function announceToday(client) {
   if (anniversaries.length) {
     const pinged = anniversaries.slice(0, MAX_LISTED_ANNIVERSARIES).map((a) => a.id);
     await channel.send({
-      content: buildAnniversaryMessage(anniversaries),
+      content: buildAnniversaryMessage(anniversaries, guild.name),
       allowedMentions: { users: pinged },
     });
   }
 
-  console.log(`🎂 Daily celebrations: ${birthdayIds.length} birthday(s), ${anniversaries.length} anniversary(ies)`);
+  console.log(`🎂 Daily celebrations (${guildId}): ${birthdayIds.length} birthday(s), ${anniversaries.length} anniversary(ies)`);
 }
 
-// Runs once per day, at CELEBRATION_HOUR_WIB or as soon as the bot is online after it
+// Runs once per day per server, at CELEBRATION_HOUR_WIB or as soon as the bot is online after it
 async function checkDaily(client) {
   const todayKey = getWibDateKey();
-  if (running || data.lastRunDate === todayKey || getWibParts().hour < CELEBRATION_HOUR_WIB) return;
+  if (getWibParts().hour < CELEBRATION_HOUR_WIB) return;
+  for (const guildId of allGuildIds(client)) {
+    const data = store.get(guildId);
+    if (running.has(guildId) || data.lastRunDate === todayKey) continue;
+    // Only servers with a general channel get announcements
+    if (!getSetting(guildId, 'generalChannelId')) continue;
 
-  running = true;
-  data.lastRunDate = todayKey;
-  await save();
-  try {
-    await announceToday(client);
-  } catch (error) {
-    console.error('Error announcing birthdays/anniversaries:', error);
-  } finally {
-    running = false;
+    running.add(guildId);
+    data.lastRunDate = todayKey;
+    await save(guildId);
+    try {
+      await announceToday(client, guildId);
+    } catch (error) {
+      console.error('Error announcing birthdays/anniversaries:', error);
+    } finally {
+      running.delete(guildId);
+    }
   }
 }
 
 function startCelebrations(client) {
   // Very first start after today's announcement hour: begin tomorrow instead of posting right away
-  if (!data.lastRunDate && getWibParts().hour >= CELEBRATION_HOUR_WIB) {
-    data.lastRunDate = getWibDateKey();
-    save();
-    console.log('🎂 Birthday/anniversary announcements start tomorrow');
+  if (getWibParts().hour >= CELEBRATION_HOUR_WIB) {
+    for (const guildId of allGuildIds(client)) {
+      const data = store.get(guildId);
+      if (data.lastRunDate) continue;
+      data.lastRunDate = getWibDateKey();
+      save(guildId);
+    }
   }
   setInterval(() => checkDaily(client).catch(console.error), TICK_MS);
   checkDaily(client).catch(console.error);
 }
 
 // For /profil: "5 Desember" or null
-function getBirthdayText(userId) {
-  const birthday = data.birthdays[userId];
+function getBirthdayText(guildId, userId) {
+  const birthday = store.get(guildId).birthdays[userId];
   return birthday ? formatBirthday(birthday) : null;
 }
 

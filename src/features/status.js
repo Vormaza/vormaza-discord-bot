@@ -1,5 +1,7 @@
-// Rotating bot status: shows the song playing (if any), otherwise cycles through
+// Rotating bot status: shows the song playing in YoiGan (if any), otherwise cycles through
 // member count, feature tips, and the next holiday countdown.
+// The status is visible in EVERY server the bot is in, so it only ever shows YoiGan's public info,
+// never anything from another server (e.g. a song playing there).
 const { ActivityType } = require('discord.js');
 const { YOIGAN_GUILD_ID } = require('../config');
 const { truncate } = require('../utils');
@@ -30,7 +32,7 @@ function buildStatuses(client) {
 }
 
 function updateStatus(client) {
-  const song = getNowPlaying();
+  const song = getNowPlaying(YOIGAN_GUILD_ID);
   if (song) {
     client.user.setPresence({ activities: [{ type: ActivityType.Listening, name: truncate(song, 120) }] });
     return;

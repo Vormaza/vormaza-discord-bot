@@ -1,9 +1,9 @@
 // /mabar: find people to play with. Posts a card with Ikut / Keluar / Tutup buttons.
 // Members are pinged when the group is full and again when the start time arrives.
-// Saved to data/mabar.json so buttons keep working after a restart.
+// Per server (data/guilds/<id>/mabar.json) so buttons keep working after a restart.
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
-const { YOIGAN_GUILD_ID } = require('../config');
+const { createGuildStore } = require('../storage');
+const { allGuildIds } = require('../guildSettings');
 const { truncate, getDisplayName } = require('../utils');
 const { discordTime, MINUTE_MS, HOUR_MS, DAY_MS } = require('../time');
 const { parseWhen } = require('./reminders');
@@ -14,10 +14,10 @@ const EXPIRE_AFTER_MS = 3 * HOUR_MS; // after the start time (or after posting, 
 const MAX_OPEN_PER_USER = 3;
 
 // groups: { id: { id, hostId, game, slots, note, startAt, members[], channelId, messageId, createdAt, status, startPinged } }
-const data = loadJson(DATA_FILE, { nextId: 1, groups: {} });
+const store = createGuildStore(DATA_FILE, () => ({ nextId: 1, groups: {} }));
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving mabar:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving mabar:', error.message));
 }
 
 const isOpen = (group) => group.status === 'open' || group.status === 'full';
@@ -66,11 +66,8 @@ async function updateMessage(client, group) {
 }
 
 async function handleMabar(interaction) {
-  if (interaction.guildId !== YOIGAN_GUILD_ID) {
-    await interaction.reply({ content: 'Mabar cuma ada di server YoiGan!.', flags: MessageFlags.Ephemeral });
-    return;
-  }
-
+  const { guildId } = interaction;
+  const data = store.get(guildId);
   const open = Object.values(data.groups).filter((g) => g.hostId === interaction.user.id && isOpen(g));
   if (open.length >= MAX_OPEN_PER_USER) {
     await interaction.reply({ content: `Kamu masih punya ${open.length} ajakan mabar yang terbuka. Tutup salah satu dulu ya.`, flags: MessageFlags.Ephemeral });
@@ -111,12 +108,13 @@ async function handleMabar(interaction) {
   });
   group.messageId = message.resource?.message?.id ?? null;
   data.groups[group.id] = group;
-  await save();
+  await save(guildId);
 }
 
 async function handleMabarButton(interaction) {
   const [, action, id] = interaction.customId.split(':');
-  const group = data.groups[id];
+  const { guildId } = interaction;
+  const group = store.get(guildId).groups[id];
   if (!group || !isOpen(group)) {
     await interaction.reply({ content: 'Ajakan mabar ini sudah ditutup.', flags: MessageFlags.Ephemeral });
     return;
@@ -156,7 +154,7 @@ async function handleMabarButton(interaction) {
     return;
   }
 
-  await save();
+  await save(guildId);
   await interaction.update({ embeds: [buildEmbed(group)], components: buildButtons(group) });
 
   if (action === 'join' && group.status === 'full') {
@@ -171,8 +169,13 @@ async function handleMabarButton(interaction) {
   }
 }
 
-// Start-time pings and expiry
+// Start-time pings and expiry, per server
 async function tick(client) {
+  for (const guildId of allGuildIds(client)) await tickGuild(client, guildId);
+}
+
+async function tickGuild(client, guildId) {
+  const data = store.get(guildId);
   const now = Date.now();
   let changed = false;
   for (const group of Object.values(data.groups)) {
@@ -200,7 +203,7 @@ async function tick(client) {
       changed = true;
     }
   }
-  if (changed) await save();
+  if (changed) await save(guildId);
 }
 
 function startMabar(client) {

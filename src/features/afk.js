@@ -1,17 +1,17 @@
 // /afk: mark yourself away. When someone mentions you, the bot says you're AFK;
-// the status clears automatically when you chat again. Saved to data/afk.json.
-const { loadJson, saveJson } = require('../storage');
+// the status clears automatically when you chat again. Per server (data/guilds/<id>/afk.json).
+const { createGuildStore } = require('../storage');
 const { getDisplayName, truncate } = require('../utils');
 const { discordTime } = require('../time');
 
 const DATA_FILE = 'afk.json';
 const NOTICE_COOLDOWN_MS = 60 * 1000; // per AFK person per channel, so a busy chat isn't spammed
 
-const data = loadJson(DATA_FILE, { users: {} }); // userId -> { reason, since, name }
+const store = createGuildStore(DATA_FILE, () => ({ users: {} })); // users: userId -> { reason, since, name }
 const lastNotice = new Map(); // `${channelId}:${userId}` -> timestamp
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving AFK data:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving AFK data:', error.message));
 }
 
 function formatDurationSince(since) {
@@ -25,12 +25,12 @@ function formatDurationSince(since) {
 
 async function handleAfk(interaction) {
   const reason = truncate(interaction.options.getString('alasan')?.trim() || 'AFK', 200);
-  data.users[interaction.user.id] = {
+  store.get(interaction.guildId).users[interaction.user.id] = {
     reason,
     since: Date.now(),
     name: getDisplayName(interaction.member, interaction.user),
   };
-  await save();
+  await save(interaction.guildId);
   await interaction.reply({
     content: `💤 Oke, kamu sekarang AFK: **${reason}**. Status ini hilang otomatis begitu kamu chat lagi.`,
     allowedMentions: { parse: [] },
@@ -39,11 +39,13 @@ async function handleAfk(interaction) {
 
 // Called for every non-bot message (does not consume the message)
 async function handleAfkMessage(message) {
+  if (!message.guildId) return;
+  const data = store.get(message.guildId);
   // The author is back
   const own = data.users[message.author.id];
   if (own) {
     delete data.users[message.author.id];
-    save();
+    save(message.guildId);
     await message.reply({
       content: `👋 Welcome back! Status AFK kamu dihapus (AFK selama ${formatDurationSince(own.since)}).`,
       allowedMentions: { repliedUser: false },

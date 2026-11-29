@@ -1,5 +1,6 @@
 // Bump reminder: after a successful DISBOARD /bump, remind the channel 2 hours later
-const { BUMP_CHANNEL_ID, DISBOARD_BOT_ID, BUMP_INTERVAL_MS } = require('../config');
+const { DISBOARD_BOT_ID, BUMP_INTERVAL_MS } = require('../config');
+const { getGuildChannel, allGuildIds } = require('../guildSettings');
 
 const reminderTimers = new Map(); // guildId -> timer (one reminder per server)
 
@@ -40,10 +41,14 @@ function handleBumpMessage(message) {
   return true;
 }
 
-// On startup: pick up the last bump so a restart doesn't lose the reminder
+// On startup: pick up each server's last bump so a restart doesn't lose the reminder
 async function restoreBumpReminder(client) {
+  for (const guildId of allGuildIds(client)) await restoreGuildBump(client, guildId);
+}
+
+async function restoreGuildBump(client, guildId) {
   try {
-    const channel = await client.channels.fetch(BUMP_CHANNEL_ID).catch(() => null);
+    const channel = getGuildChannel(client, guildId, 'bumpChannelId');
     if (!channel?.isTextBased()) return;
 
     const recent = await channel.messages.fetch({ limit: 50 });

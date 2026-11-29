@@ -1,9 +1,9 @@
 // Conversation starter: when #general has been quiet for a while (daytime only),
 // the bot asks one light, AI-written question to get people talking again.
 // At most a few per day, and never twice in a row if nobody answered.
-const { loadJson, saveJson } = require('../storage');
+const { createGuildStore } = require('../storage');
 const { generateJson, logApiError } = require('../ai');
-const { WELCOME_CHANNEL_ID } = require('../config');
+const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
 const { getWibParts, getWibDateKey, HOUR_MS, MINUTE_MS } = require('../time');
 
 const QUIET_AFTER_MS = 3 * HOUR_MS;
@@ -13,7 +13,7 @@ const ACTIVE_HOURS_WIB = [10, 22]; // only between 10:00 and 22:00
 const TICK_MS = 10 * MINUTE_MS;
 const REMEMBER_QUESTIONS = 40;
 
-const PROMPT = `Kamu ChatVM, bot server Discord komunitas gaming Indonesia YoiGan!. Channel #general lagi sepi.
+const prompt = (serverName) => `Kamu ChatVM, bot server Discord Indonesia "${serverName}". Channel umum lagi sepi.
 Tulis SATU pertanyaan ringan untuk memancing obrolan: seputar game, kebiasaan gaming, anime/film, makanan, atau kehidupan sehari-hari.
 - Bahasa Indonesia santai, maksimal 2 kalimat, boleh 1 emoji.
 - Harus gampang dijawab siapa saja (bukan trivia), tidak sensitif (politik, agama, SARA), tidak cringe.
@@ -26,22 +26,32 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-const state = loadJson('chat-starter.json', { date: null, countToday: 0, lastPostedAt: 0, questions: [] });
-let lastHumanMessageAt = null; // null = unknown (read from the channel on the first tick)
+// Per server: questions asked in one server are never reused or mentioned in another
+const store = createGuildStore('chat-starter.json', () => ({ date: null, countToday: 0, lastPostedAt: 0, questions: [] }));
+const lastHumanMessageAt = new Map(); // guildId -> timestamp (missing = read from the channel on the first tick)
 
-function save() {
-  return saveJson('chat-starter.json', state).catch((error) => console.error('Error saving chat starter:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving chat starter:', error.message));
 }
 
 // Called for every human message (index.js)
 function noteMessage(message) {
-  if (message.channelId === WELCOME_CHANNEL_ID && !message.author.bot) lastHumanMessageAt = message.createdTimestamp;
+  if (!message.guildId || message.author.bot) return;
+  if (message.channelId === getSetting(message.guildId, 'generalChannelId')) {
+    lastHumanMessageAt.set(message.guildId, message.createdTimestamp);
+  }
 }
 
 async function checkQuiet(client) {
+  const { hour } = getWibParts();
+  if (hour < ACTIVE_HOURS_WIB[0] || hour >= ACTIVE_HOURS_WIB[1]) return;
+  for (const guildId of allGuildIds(client)) await checkGuild(client, guildId).catch(console.error);
+}
+
+async function checkGuild(client, guildId) {
   const now = Date.now();
   const { hour } = getWibParts(now);
-  if (hour < ACTIVE_HOURS_WIB[0] || hour >= ACTIVE_HOURS_WIB[1]) return;
+  const state = store.get(guildId);
 
   const today = getWibDateKey(now);
   if (state.date !== today) {
@@ -50,22 +60,23 @@ async function checkQuiet(client) {
   }
   if (state.countToday >= MAX_PER_DAY || now - state.lastPostedAt < MIN_GAP_MS) return;
 
-  const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
+  const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!channel) return;
 
-  if (lastHumanMessageAt === null) {
+  if (!lastHumanMessageAt.has(guildId)) {
     const recent = await channel.messages.fetch({ limit: 20 }).catch(() => null);
     const lastHuman = recent && [...recent.values()].find((m) => !m.author.bot);
-    lastHumanMessageAt = lastHuman?.createdTimestamp ?? 0;
+    lastHumanMessageAt.set(guildId, lastHuman?.createdTimestamp ?? 0);
   }
-  if (now - lastHumanMessageAt < QUIET_AFTER_MS) return;
+  const lastHumanAt = lastHumanMessageAt.get(guildId);
+  if (now - lastHumanAt < QUIET_AFTER_MS) return;
   // Nobody answered the previous starter yet: don't keep talking to an empty room
-  if (state.lastPostedAt > lastHumanMessageAt) return;
+  if (state.lastPostedAt > lastHumanAt) return;
 
   let question;
   try {
     ({ question } = await generateJson({
-      system: PROMPT,
+      system: prompt(channel.guild.name),
       content: JSON.stringify({ jam_wib: hour, sudah_pernah: state.questions.slice(-REMEMBER_QUESTIONS) }),
       schema: SCHEMA,
       maxTokens: 300,
@@ -87,8 +98,8 @@ async function checkQuiet(client) {
   state.countToday += 1;
   state.lastPostedAt = now;
   state.questions = [...state.questions, question].slice(-REMEMBER_QUESTIONS);
-  await save();
-  console.log(`💬 Chat starter posted: ${question}`);
+  await save(guildId);
+  console.log(`💬 Chat starter posted (${guildId}): ${question}`);
 }
 
 function startChatStarter(client) {

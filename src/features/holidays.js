@@ -1,12 +1,11 @@
-// Indonesian holidays: a greeting in #general at 07:00 WIB on the day, a countdown a few days
+// Indonesian holidays: a greeting in each server's general channel at 07:00 WIB on the day, a countdown a few days
 // before the big ones, and /harilibur for upcoming holidays.
 // Dates come from Google's public Indonesian holiday calendar (moving dates like Lebaran included).
 const { EmbedBuilder } = require('discord.js');
-const { loadJson, saveJson } = require('../storage');
+const { createGuildStore } = require('../storage');
+const { getGuildChannel, allGuildIds } = require('../guildSettings');
 const { generateText, logApiError } = require('../ai');
 const {
-  YOIGAN_GUILD_ID,
-  WELCOME_CHANNEL_ID,
   HOLIDAY_CALENDAR_URL,
   HOLIDAY_GREETING_HOUR_WIB,
   HOLIDAY_COUNTDOWN_DAYS,
@@ -22,17 +21,17 @@ const EXTRA_OBSERVANCES = /ramadan|paskah/i;
 // Big holidays that also get a countdown
 const MAJOR_HOLIDAYS = /idul fitri|hari raya natal|hari tahun baru|kemerdekaan|imlek/i;
 
-const GREETING_SYSTEM_PROMPT = `Kamu menulis ucapan hari besar untuk server komunitas Discord Indonesia YoiGan!.
+const greetingPrompt = (serverName) => `Kamu menulis ucapan hari besar untuk server Discord Indonesia "${serverName}".
 - Tulis 1-2 kalimat hangat dan santai dalam Bahasa Indonesia, boleh 1-2 emoji yang pas.
 - Untuk hari raya keagamaan, tetap hormat dan inklusif (ucapkan untuk yang merayakan).
 - Jangan berlebihan, jangan pakai mention, jangan pakai tanda kutip.`;
 
-const data = loadJson(DATA_FILE, { lastRunDate: null, greeted: [] });
+const store = createGuildStore(DATA_FILE, () => ({ lastRunDate: null, greeted: [] }));
 let calendar = { events: [], loadedAt: 0 };
-let running = false;
+const running = new Set(); // guildIds
 
-function save() {
-  return saveJson(DATA_FILE, data).catch((error) => console.error('Error saving holidays:', error.message));
+function save(guildId) {
+  return store.save(guildId).catch((error) => console.error('Error saving holidays:', error.message));
 }
 
 // "Hari Idul Fitri (belum pasti)" -> "Hari Idul Fitri"
@@ -74,10 +73,10 @@ function daysUntil(dateKey) {
   return Math.round((Date.parse(`${dateKey}T00:00:00+07:00`) - today) / DAY_MS);
 }
 
-async function writeGreeting(name) {
+async function writeGreeting(name, serverName) {
   try {
     return await generateText({
-      system: GREETING_SYSTEM_PROMPT,
+      system: greetingPrompt(serverName),
       content: `Tulis ucapan untuk: ${name}`,
       maxTokens: 512,
     });
@@ -87,9 +86,10 @@ async function writeGreeting(name) {
   }
 }
 
-async function announceToday(client) {
-  const channel = client.channels.cache.get(WELCOME_CHANNEL_ID);
-  if (!channel || channel.guildId !== YOIGAN_GUILD_ID) return;
+async function announceToday(client, guildId) {
+  const channel = getGuildChannel(client, guildId, 'generalChannelId');
+  if (!channel) return;
+  const data = store.get(guildId);
 
   const holidays = await getHolidays();
   const todayKey = getWibDateKey();
@@ -97,15 +97,15 @@ async function announceToday(client) {
   // Greeting on the day (multi-day holidays like Idul Fitri are greeted once)
   for (const holiday of holidays.filter((h) => h.dateKey === todayKey)) {
     if (data.greeted.includes(holiday.name.toLowerCase())) continue;
-    const greeting = await writeGreeting(holiday.name);
+    const greeting = await writeGreeting(holiday.name, channel.guild.name);
     const embed = new EmbedBuilder()
       .setColor(0xe74c3c)
       .setTitle(`🎉 ${holiday.name}`)
       .setDescription(greeting)
-      .setFooter({ text: 'YoiGan! 🇮🇩' });
+      .setFooter({ text: channel.guild.name });
     await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
     data.greeted.push(holiday.name.toLowerCase());
-    console.log(`🎉 Holiday greeting: ${holiday.name}`);
+    console.log(`🎉 Holiday greeting (${guildId}): ${holiday.name}`);
   }
 
   // Countdown for the big ones
@@ -127,17 +127,22 @@ async function announceToday(client) {
 
 async function checkDaily(client) {
   const todayKey = getWibDateKey();
-  if (running || data.lastRunDate === todayKey || getWibParts().hour < HOLIDAY_GREETING_HOUR_WIB) return;
+  if (getWibParts().hour < HOLIDAY_GREETING_HOUR_WIB) return;
+  for (const guildId of allGuildIds(client)) {
+    const data = store.get(guildId);
+    if (running.has(guildId) || data.lastRunDate === todayKey) continue;
+    if (!getGuildChannel(client, guildId, 'generalChannelId')) continue;
 
-  running = true;
-  data.lastRunDate = todayKey;
-  try {
-    await announceToday(client);
-  } catch (error) {
-    console.error('Error with holiday greetings:', error.message);
-  } finally {
-    await save();
-    running = false;
+    running.add(guildId);
+    data.lastRunDate = todayKey;
+    try {
+      await announceToday(client, guildId);
+    } catch (error) {
+      console.error('Error with holiday greetings:', error.message);
+    } finally {
+      await save(guildId);
+      running.delete(guildId);
+    }
   }
 }
 
@@ -177,9 +182,13 @@ function getNextHoliday() {
 
 function startHolidays(client) {
   // First start after today's greeting hour: begin tomorrow instead of posting right away
-  if (!data.lastRunDate && getWibParts().hour >= HOLIDAY_GREETING_HOUR_WIB) {
-    data.lastRunDate = getWibDateKey();
-    save();
+  if (getWibParts().hour >= HOLIDAY_GREETING_HOUR_WIB) {
+    for (const guildId of allGuildIds(client)) {
+      const data = store.get(guildId);
+      if (data.lastRunDate) continue;
+      data.lastRunDate = getWibDateKey();
+      save(guildId);
+    }
   }
   getHolidays().catch((error) => console.error('Holiday calendar failed:', error.message));
   setInterval(() => checkDaily(client).catch(console.error), TICK_MS);
