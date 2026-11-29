@@ -23,12 +23,24 @@ const SENSITIVE = [
 const words = (text) => String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
-// A fact must come from what the member themself wrote now (at least one word in common, allowing
-// short forms like "valo" for "valorant"), so text from someone else can't plant memories about them
+// Filler words that say nothing about the person (Indonesian and English)
+const STOPWORDS = new Set(`yang dan aku saya gue gua kamu dia mereka kita kami ini itu ada dengan untuk dari pada juga sama tapi atau
+karena jadi udah sudah belum bisa mau lagi gak nggak enggak tidak kok sih deh dong nih aja saja banget pernah akan bakal biar
+kalau kalo kayak kaya seperti cuma hanya buat sama gimana kenapa apa siapa mana kapan the and you are for with that this have
+not but was can its his her they what when how chatvm bot`.split(/\s+/));
+
+const contentWords = (text) => words(text).filter((w) => !STOPWORDS.has(w));
+const sameWord = (a, b) => a === b || (b.length >= 4 && a.startsWith(b)) || (a.length >= 4 && b.startsWith(a));
+
+// A fact must come from what the member themself wrote now: at least half of its meaningful words (short forms
+// like "valo" for "valorant" count) must be in their own message, so text from someone else, or an instruction
+// hidden in chat, can't plant memories about them
 function isFromOwnMessage(fact, ownText) {
-  const own = words(ownText);
-  if (!own.length) return false;
-  return words(fact).some((w) => own.some((o) => o === w || (o.length >= 4 && w.startsWith(o)) || (w.length >= 4 && o.startsWith(w))));
+  const own = contentWords(ownText);
+  const factWords = [...new Set(contentWords(fact))];
+  if (!own.length || !factWords.length) return false;
+  const matched = factWords.filter((w) => own.some((o) => sameWord(w, o))).length;
+  return matched >= Math.max(1, Math.ceil(factWords.length / 2));
 }
 
 // Adds (or refreshes) one fact; the oldest is dropped beyond MAX_FACTS.

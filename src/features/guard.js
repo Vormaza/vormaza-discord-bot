@@ -327,7 +327,7 @@ async function handleGuardMessage(message, { edited = false } = {}) {
     return true;
   }
   if (edited) {
-    reviewLinksWithAi(message, text, linkCheck);
+    reviewLinksWithAi(message, text, linkCheck, { edited: true });
     return false;
   }
   const recent = trackRecent(message);
@@ -375,20 +375,24 @@ async function handleGuardMessage(message, { edited = false } = {}) {
 
 // AI check of real links to unknown sites. Runs in the background; a "scam" verdict deletes the message
 // and reports it to the mods, but doesn't time anyone out (an AI-only verdict gets a human look first).
-function reviewLinksWithAi(message, text, linkCheck) {
+function reviewLinksWithAi(message, text, linkCheck, { edited = false } = {}) {
   const hasUnknownLink = extractUrlHosts(text).some((host) => !isOfficial(host));
   if (!hasUnknownLink && linkCheck?.level !== 'suspicious') return;
   const newAccount = Date.now() - message.author.createdTimestamp < NEW_ACCOUNT_MS;
   const context = `Author account age: ${Math.floor((Date.now() - message.author.createdTimestamp) / DAY_MS)} days. `
     + `Joined the server ${Math.floor((Date.now() - (message.member?.joinedTimestamp ?? Date.now())) / DAY_MS)} days ago. `
     + `Rule-based hint: ${linkCheck?.reason ?? (newAccount ? 'new account posting an unknown link' : 'unknown link, no red flags from the rules')}.`;
-  const links = [...new Set(message.content.match(/https?:\/\/[^\s<>]+/gi) ?? [])].map((l) => l.toLowerCase()).sort();
-  const cacheKey = `${message.guildId} ${links.join(' ')}`;
+  // The cache only skips an exact repeat (same server, same text) from an established account. Edits, new
+  // accounts, and rule-flagged messages are always checked: the same link with new scam text must not slip through.
+  const links = message.content.match(/https?:\/\/[^\s<>]+/gi) ?? [];
+  const normalized = message.content.toLowerCase().replace(/\s+/g, ' ').trim();
+  const cacheKey = `${message.guildId} ${require('node:crypto').createHash('sha256').update(normalized).digest('hex')}`;
+  const cacheable = links.length > 0 && !edited && !newAccount && linkCheck?.level !== 'suspicious';
   const now = Date.now();
-  if (links.length && now - (safeLinks.get(cacheKey) ?? 0) < SAFE_CACHE_MS) return;
+  if (cacheable && now - (safeLinks.get(cacheKey) ?? 0) < SAFE_CACHE_MS) return;
   askAi(message.content, context, message.guildId, message.author.id)
     .then((verdict) => {
-      if (verdict && !verdict.scam && links.length) {
+      if (verdict && !verdict.scam && cacheable) {
         safeLinks.set(cacheKey, Date.now());
         if (safeLinks.size > 5000) {
           for (const [key, at] of safeLinks) if (Date.now() - at >= SAFE_CACHE_MS) safeLinks.delete(key);

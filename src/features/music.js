@@ -138,7 +138,7 @@ function runYtDlp(args) {
   return new Promise((resolve, reject) => {
     execFile(
       YTDLP_PATH,
-      ['--no-warnings', '--no-check-certificates', '-J', ...args],
+      ['--no-warnings', '-J', ...args],
       { timeout: YTDLP_TIMEOUT_MS, maxBuffer: 50 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {

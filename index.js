@@ -27,6 +27,7 @@ const { handleAfkMessage } = require('./src/features/afk');
 const { startHolidays } = require('./src/features/holidays');
 const { startStatusRotation } = require('./src/features/status');
 const { handleSongQuizMessage } = require('./src/features/songQuiz');
+const { handleForumThread } = require('./src/features/forumHelper');
 const { startMaintenance, markCleanShutdown, reportProblem } = require('./src/features/maintenance');
 const { startMonthlyReport } = require('./src/features/monthlyReport');
 const { startWrapped } = require('./src/features/wrapped');
@@ -37,6 +38,7 @@ const { startChatStarter, noteMessage } = require('./src/features/chatStarter');
 const { startGuard, handleGuardMessage, handleGuardJoin } = require('./src/features/guard');
 const { flushAchievements } = require('./src/features/achievements');
 const { startGameNews } = require('./src/features/gameNews');
+const { startSteamSales } = require('./src/features/steamSales');
 const { flushWrites } = require('./src/storage');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
@@ -115,6 +117,7 @@ async function main() {
       wishlist: () => startWishlist(client),
       chatStarter: () => startChatStarter(client),
       gameNews: () => startGameNews(client),
+      steamSales: () => startSteamSales(client),
     };
     for (const [name, start] of Object.entries(starters)) {
       Promise.resolve()
@@ -159,6 +162,13 @@ async function main() {
   });
 
   client.on(Events.InteractionCreate, handleInteraction);
+  client.on(Events.ThreadCreate, (thread, newlyCreated) => {
+    try {
+      handleForumThread(thread, newlyCreated);
+    } catch (error) {
+      console.error('Error handling new thread:', error.message);
+    }
+  });
   client.on(Events.GuildMemberAdd, (member) => {
     handleGuardJoin(member).catch((error) => console.error('Guard join check failed:', error.message));
     return handleMemberJoin(member);

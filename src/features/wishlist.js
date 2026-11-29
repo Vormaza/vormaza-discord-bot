@@ -202,4 +202,17 @@ function startWishlist(client) {
   setTimeout(() => checkWishlists(client).catch(console.error), 60 * 1000);
 }
 
-module.exports = { handleWishlist, startWishlist, shouldNotify, fetchPrices, findSteamGame };
+// Games wishlisted in one server, most-wanted first: [{ appId, name, count }] (no member names)
+function wishlistGames(guildId) {
+  const games = new Map();
+  for (const items of Object.values(store.get(guildId).users)) {
+    for (const item of items) {
+      const entry = games.get(item.appId) ?? { appId: item.appId, name: item.name, count: 0 };
+      entry.count += 1;
+      games.set(item.appId, entry);
+    }
+  }
+  return [...games.values()].sort((a, b) => b.count - a.count);
+}
+
+module.exports = { handleWishlist, startWishlist, shouldNotify, fetchPrices, findSteamGame, wishlistGames };

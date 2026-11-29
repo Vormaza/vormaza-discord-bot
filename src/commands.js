@@ -35,6 +35,7 @@ const { handleWishlist } = require('./features/wishlist');
 const { handleMabar, handleMabarButton } = require('./features/mabar');
 const { handleConfess } = require('./features/confessions');
 const { handleIngatan } = require('./features/memberMemory');
+const { handleDuel, handleDuelButton } = require('./features/duel');
 const { handleGuardButton } = require('./features/guard');
 const { getSetting } = require('./guildSettings');
 const { YOIGAN_GUILD_ID } = require('./config');
@@ -71,6 +72,15 @@ const COMMAND_DEFINITIONS = [
       .setName('kategori')
       .setDescription('Kategori (kosongkan untuk acak)')
       .addChoices(...games.EMOJI_CATEGORY_CHOICES)),
+  new SlashCommandBuilder()
+    .setName('duel')
+    .setDescription('Duel trivia 1 lawan 1 (di #minigames)')
+    .addSubcommand((sub) => sub
+      .setName('tantang')
+      .setDescription('Tantang member duel 5 soal trivia')
+      .addUserOption((option) => option.setName('lawan').setDescription('Member yang ditantang').setRequired(true))
+      .addStringOption(categoryOption))
+    .addSubcommand((sub) => sub.setName('rekor').setDescription('Papan rekor duel server ini')),
   new SlashCommandBuilder()
     .setName('ingatan')
     .setDescription('Lihat atau hapus hal yang ChatVM ingat tentang kamu di server ini')
@@ -214,7 +224,7 @@ const COMMAND_DEFINITIONS = [
       .addChannelOption((option) => option
         .setName('channel')
         .setDescription('Channel-nya (kosongkan untuk menghapus)')
-        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum)))
     .addSubcommand((sub) => sub
       .setName('role')
       .setDescription('Atur role untuk fitur tertentu (kosongkan role untuk menghapus)')
@@ -541,7 +551,7 @@ async function handleHelp(interaction) {
     .addFields(
       {
         name: '💬 Ngobrol',
-        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel server ini. Cerita soal dirimu (game favorit, rank, dll.) dan aku ingat buat obrolan berikutnya. Cek atau hapus pakai `/ingatan`.',
+        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel server ini. Cerita soal dirimu (game favorit, rank, dll.) dan aku ingat buat obrolan berikutnya. Cek atau hapus pakai `/ingatan`. Post baru di forum tanya-jawab aku bantu jawab kalau belum ada yang jawab.',
       },
       {
         name: '🪪 /profil, 🏅 /lencana & 🏛️ /halloffame',
@@ -557,7 +567,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '💸 /harga, ⭐ /wishlist, 🎮 /mabar & /lagimain',
-        value: '`/harga` cek harga game PC (Steam Indonesia + toko lain). `/wishlist` dapat DM saat game incaranmu diskon. `/mabar` cari teman main bareng. `/lagimain` siapa yang lagi main apa. Game gratis Epic/Steam/GOG otomatis diumumkan di #general.',
+        value: '`/harga` cek harga game PC (Steam Indonesia + toko lain). `/wishlist` dapat DM saat game incaranmu diskon. `/mabar` cari teman main bareng. `/lagimain` siapa yang lagi main apa. Game gratis Epic/Steam/GOG otomatis diumumkan di #general, begitu juga Steam Sale besar dan Next Fest (3 hari sebelumnya, saat mulai, dan hari terakhir).',
       },
       {
         name: '🎵 /musik',
@@ -573,7 +583,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎮 Minigame',
-        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/tebakemoji\` tebak judul film, game, lagu, dll. dari emoji\n\`/trivia\` pilihan ganda pakai tombol\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nTiap jam 19.00 WIB ada **pertanyaan harian** (+3 poin). Juara bulanan diumumkan tiap tanggal 1.`,
+        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/tebakemoji\` tebak judul film, game, lagu, dll. dari emoji\n\`/trivia\` pilihan ganda pakai tombol\n\`/duel tantang\` duel trivia 1 lawan 1 (+2 poin), rekornya di \`/duel rekor\`\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nTiap jam 19.00 WIB ada **pertanyaan harian** (+3 poin). Juara bulanan diumumkan tiap tanggal 1.`,
       },
       {
         name: '🌐 Klik kanan pesan → Apps',
@@ -633,6 +643,7 @@ const COMMAND_HANDLERS = {
   tebak: games.startTebak,
   tebakemoji: games.startTebakEmoji,
   ingatan: handleIngatan,
+  duel: handleDuel,
   trivia: games.startTrivia,
   skor: games.showScores,
   aktivitas: handleAktivitas,
@@ -670,6 +681,10 @@ async function handleInteraction(interaction) {
   try {
     if (interaction.isButton() && interaction.customId.startsWith('trivia:')) {
       await games.handleTriviaButton(interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('duel:')) {
+      await handleDuelButton(interaction);
       return;
     }
     if (interaction.isButton() && interaction.customId.startsWith('music:')) {

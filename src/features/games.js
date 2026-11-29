@@ -804,4 +804,11 @@ module.exports = {
   isEmojiOnly,
   generateEmojiQuiz,
   checkDailyQuestion,
+  // for /duel
+  CATEGORIES,
+  QUIZ_SYSTEM_PROMPT,
+  claimChannel,
+  releaseChannel,
+  rememberQuestion,
+  recentQuestions: (guildId) => recentQuestionsByGuild.get(guildId) ?? [],
 };

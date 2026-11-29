@@ -13,6 +13,7 @@ const CHANNEL_SETTINGS = {
   rulesChannelId: 'Channel rules (dibaca AI)',
   confessionsChannelId: 'Channel confessions',
   bumpChannelId: 'Channel bump DISBOARD',
+  forumChannelId: 'Forum tanya-jawab (post baru dijawab AI kalau belum ada yang jawab)',
 };
 const ROLE_SETTINGS = {
   motwRoleId: 'Role Member of the Week',
@@ -44,6 +45,11 @@ function getSetting(guildId, key) {
   return getSettings(guildId)[key] ?? null;
 }
 
+// True once an admin has set (or switched off) this setting in /pengaturan
+function isSettingSet(guildId, key) {
+  return Boolean(guildId) && Object.prototype.hasOwnProperty.call(store.get(guildId), key);
+}
+
 // null turns a feature off (it also overrides YoiGan's default, so admins can really switch it off)
 async function setSetting(guildId, key, value) {
   store.get(guildId)[key] = value ?? null;
@@ -63,5 +69,5 @@ function allGuildIds(client) {
 }
 
 module.exports = {
-  getSettings, getSetting, setSetting, getGuildChannel, allGuildIds, CHANNEL_SETTINGS, ROLE_SETTINGS,
+  getSettings, getSetting, isSettingSet, setSetting, getGuildChannel, allGuildIds, CHANNEL_SETTINGS, ROLE_SETTINGS,
 };

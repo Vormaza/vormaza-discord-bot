@@ -15,7 +15,9 @@ function send(interaction, { flags, ...payload }) {
 }
 
 async function handleView(interaction) {
-  const settings = getSettings(interaction.guildId);
+  const settings = { ...getSettings(interaction.guildId) };
+  // YoiGan's forum is found by name until an admin sets one: show what is really used
+  settings.forumChannelId = require('./forumHelper').forumChannelId(interaction.guild);
   const line = (key, label, format) => `**${label}**\n${settings[key] ? format(settings[key]) : '— belum diatur / dimatikan'}`;
   const lines = [
     ...Object.entries(CHANNEL_SETTINGS).map(([key, label]) => line(key, label, (id) => `<#${id}>`)),
@@ -32,7 +34,11 @@ async function handleView(interaction) {
 async function handleChannel(interaction) {
   const key = interaction.options.getString('jenis');
   const channel = interaction.options.getChannel('channel');
-  if (channel && !TEXT_CHANNEL_TYPES.includes(channel.type)) {
+  if (channel && key === 'forumChannelId' && channel.type !== ChannelType.GuildForum) {
+    await send(interaction, { content: 'Pilih channel forum ya.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (channel && key !== 'forumChannelId' && !TEXT_CHANNEL_TYPES.includes(channel.type)) {
     await send(interaction, { content: 'Pilih channel teks ya.', flags: MessageFlags.Ephemeral });
     return;
   }
@@ -42,7 +48,11 @@ async function handleChannel(interaction) {
     await send(interaction, { content: 'Channel rules harus bisa dilihat semua member (@everyone), karena isinya dipakai AI untuk menjawab di depan umum.', flags: MessageFlags.Ephemeral });
     return;
   }
-  if (channel && !channel.permissionsFor(interaction.guild.members.me)?.has(['ViewChannel', 'SendMessages'])) {
+  // In a forum the bot replies inside posts, so it needs "send in threads" rather than "create posts"
+  const needed = key === 'forumChannelId'
+    ? ['ViewChannel', 'SendMessagesInThreads', 'ReadMessageHistory']
+    : ['ViewChannel', 'SendMessages'];
+  if (channel && !channel.permissionsFor(interaction.guild.members.me)?.has(needed)) {
     await send(interaction, { content: `Aku belum bisa melihat atau mengirim pesan di ${channel}. Tambahkan izinnya dulu ya.`, flags: MessageFlags.Ephemeral });
     return;
   }

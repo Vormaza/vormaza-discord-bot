@@ -66,16 +66,16 @@ function collectStats(client, guildId, monthKey) {
   };
 }
 
-// Claude spend for the month (whole bot), shown once in YoiGan's report
+// Claude spend for the month (whole bot), only for the owner (in YoiGan's report)
 function aiSpendField(monthKey) {
   const spend = require('../aiLimits').getMonthSpend(monthKey);
   const value = spend
-    ? `~USD ${spend.usd.toFixed(2)} dari batas USD ${AI_MONTHLY_BUDGET_USD} (${spend.requests.toLocaleString('id-ID')} permintaan AI, semua server)`
+    ? `~USD ${spend.usd.toFixed(2)} dari batas USD ${AI_MONTHLY_BUDGET_USD} (${spend.requests.toLocaleString('id-ID')} permintaan AI)`
     : 'Belum ada data';
   return { name: '🤖 Pemakaian Claude', value };
 }
 
-async function buildReport(client, guildId, monthKey, { monthToDate = false } = {}) {
+async function buildReport(client, guildId, monthKey, { monthToDate = false, forOwner = true } = {}) {
   const stats = collectStats(client, guildId, monthKey);
   const serverName = client.guilds.cache.get(guildId)?.name ?? 'Server';
   const net = stats.joins - stats.leaves;
@@ -117,7 +117,7 @@ async function buildReport(client, guildId, monthKey, { monthToDate = false } = 
         inline: true,
       },
       { name: '💡 Saran member', value: `${stats.pendingSuggestions} saran menunggu tanggapan (\`/saran tanggapi\`)` },
-      ...(guildId === YOIGAN_GUILD_ID ? [aiSpendField(monthKey)] : []),
+      ...(guildId === YOIGAN_GUILD_ID && forOwner ? [aiSpendField(monthKey)] : []),
     )
     .setFooter({ text: 'Data server ini saja • hanya kamu yang menerima laporan ini' });
 
@@ -166,7 +166,10 @@ async function handleLaporan(interaction) {
     return;
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const embed = await buildReport(interaction.client, interaction.guildId, activity.getMonthKey(), { monthToDate: true });
+  const embed = await buildReport(interaction.client, interaction.guildId, activity.getMonthKey(), {
+    monthToDate: true,
+    forOwner: interaction.user.id === OWNER_ID, // other admins don't see the bot's AI spend
+  });
   await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
