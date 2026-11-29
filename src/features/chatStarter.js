@@ -79,7 +79,7 @@ async function checkGuild(client, guildId) {
       system: prompt(channel.guild.name),
       content: JSON.stringify({ jam_wib: hour, sudah_pernah: state.questions.slice(-REMEMBER_QUESTIONS) }),
       schema: SCHEMA,
-      maxTokens: 300,
+      maxTokens: 2048,
       effort: 'low',
     }));
   } catch (error) {

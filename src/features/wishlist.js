@@ -39,16 +39,16 @@ async function fetchPrices(appIds) {
 
 // Finds a Steam game for the typed title (with typo correction like /harga)
 async function findSteamGame(query) {
+  const { pickGame } = require('./prices');
   let items = await searchSteam(query);
-  let game = items.find((item) => isRelevant(item.name, query));
-  if (!game) {
+  if (!items.some((item) => isRelevant(item.name, query))) {
     const corrected = await correctTitle(query);
     if (corrected) {
-      items = await searchSteam(corrected);
-      game = items.find((item) => isRelevant(item.name, corrected)) ?? items[0];
+      const retry = await searchSteam(corrected);
+      if (retry.length) return pickGame(corrected, retry);
     }
   }
-  return game ?? items[0] ?? null;
+  return items.length ? pickGame(query, items) : null;
 }
 
 function describePrice(price) {

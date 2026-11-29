@@ -8,6 +8,7 @@ const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings')
 const { getDisplayName, getAuthorName, describeMessage, getRandomItem } = require('../utils');
 const { getWibParts, getWibDateKey, formatMonthKey, discordTime } = require('../time');
 const { generateText, logApiError, AIRefusalError } = require('../ai');
+const { writeLine } = require('../aiWriter');
 const { ACTIVITY_MESSAGE_COOLDOWN_MS, VOICE_MINUTES_PER_POINT, WELCOME_BACK_AFTER_MS } = require('../config');
 
 // Loaded lazily to avoid a circular require (achievements reads stats from this module)
@@ -508,8 +509,23 @@ async function announceWeek(client, guildId, weekKey) {
           data.weeklyTopics ??= {};
           data.weeklyTopics[weekKey] = topicsEmbed.data.description;
         }
+        const winnerEntry = ranking.find((e) => e.id === winner.id);
+        const line = await writeLine({
+          serverName: guild.name,
+          task: 'Tulis ucapan selamat singkat (1-2 kalimat) untuk member yang jadi Member of the Week. Sebut 1 hal dari datanya kalau menarik.',
+          facts: {
+            poin: winnerEntry.score,
+            pesan: winnerEntry.messages,
+            menit_voice: winnerEntry.voiceMinutes,
+            selisih_dengan_peringkat_2: ranking[1] ? winnerEntry.score - ranking[1].score : null,
+            menang_sebelumnya: (data.history ?? []).filter((h) => h.userId === winner.id).length,
+          },
+          placeholders: ['{user}'],
+          maxChars: 200,
+          fallback: () => 'Selamat {user}, kamu **Member of the Week** minggu ini!',
+        });
         await channel.send({
-          content: `🏆 Selamat ${winner}, kamu **Member of the Week** minggu ini!`,
+          content: `🏆 ${line.replace('{user}', `${winner}`)}`,
           embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking), topicsEmbed].filter(Boolean),
           allowedMentions: { users: [winner.id] },
         });
@@ -617,8 +633,17 @@ async function announceMonth(client, guildId, monthKey) {
     .setThumbnail(winner.displayAvatarURL())
     .setFooter({ text: 'Skor sama seperti Member of the Week, dihitung sebulan penuh' });
 
+  const winnerEntry = ranking.find((e) => e.id === winner.id);
+  const line = await writeLine({
+    serverName: channel.guild.name,
+    task: `Tulis ucapan selamat singkat (1-2 kalimat) untuk Member of the Month bulan ${formatMonthKey(monthKey)}. Sebut nama bulannya.`,
+    facts: { bulan: formatMonthKey(monthKey), poin: winnerEntry.score, pesan: winnerEntry.messages, menit_voice: winnerEntry.voiceMinutes },
+    placeholders: ['{user}'],
+    maxChars: 200,
+    fallback: () => `Selamat {user}, kamu **Member of the Month** bulan ${formatMonthKey(monthKey)}!`,
+  });
   await channel.send({
-    content: `🗓️ Selamat ${winner}, kamu **Member of the Month** bulan ${formatMonthKey(monthKey)}!`,
+    content: `🗓️ ${line.replace('{user}', `${winner}`)}`,
     embeds: [embed],
     allowedMentions: { users: [winner.id] },
   });

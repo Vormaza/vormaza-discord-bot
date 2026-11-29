@@ -46,32 +46,34 @@ function parseWhen(input, now = Date.now()) {
   return duration ? now + duration : null;
 }
 
+// Replies ephemerally, whether or not the reply was deferred
+function answer(interaction, content) {
+  return interaction.deferred
+    ? interaction.editReply({ content })
+    : interaction.reply({ content, flags: MessageFlags.Ephemeral });
+}
+
 async function handleCreate(interaction) {
-  const when = parseWhen(interaction.options.getString('waktu'));
+  const timeText = interaction.options.getString('waktu');
   const text = truncate(interaction.options.getString('pesan').trim(), MAX_TEXT_LENGTH);
+  // Everyday language ("besok jam 7 malam") goes through the AI, which can take a second or two
+  const { parseWhenSmart, needsAi } = require('../timeParse');
+  if (needsAi(timeText)) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const when = await parseWhenSmart(timeText);
   const now = Date.now();
 
   if (!when) {
-    await interaction.reply({
-      content: 'Format waktunya belum aku kenali. Contoh: `30m`, `2j`, `1j30m`, `1 hari`, atau `20:00`.',
-      flags: MessageFlags.Ephemeral,
-    });
+    await answer(interaction, 'Waktunya belum aku pahami. Contoh: `30m`, `2j`, `20:00`, `besok jam 7 malam`, `sabtu depan jam 8`.');
     return;
   }
   if (when - now < MINUTE_MS || when - now > MAX_REMINDER_DAYS * DAY_MS) {
-    await interaction.reply({
-      content: `Waktunya harus antara 1 menit sampai ${MAX_REMINDER_DAYS} hari dari sekarang.`,
-      flags: MessageFlags.Ephemeral,
-    });
+    await answer(interaction, `Waktunya harus antara 1 menit sampai ${MAX_REMINDER_DAYS} hari dari sekarang (aku baca: ${discordTime(when, 'F')}).`);
     return;
   }
 
   const mine = data.items.filter((r) => r.userId === interaction.user.id && inThisServer(r, interaction));
   if (mine.length >= MAX_REMINDERS_PER_USER) {
-    await interaction.reply({
-      content: `Kamu sudah punya ${MAX_REMINDERS_PER_USER} pengingat aktif. Batalkan salah satu dulu pakai \`/ingatkan batal\`.`,
-      flags: MessageFlags.Ephemeral,
-    });
+    await answer(interaction, `Kamu sudah punya ${MAX_REMINDERS_PER_USER} pengingat aktif. Batalkan salah satu dulu pakai \`/ingatkan batal\`.`);
     return;
   }
 
@@ -87,10 +89,7 @@ async function handleCreate(interaction) {
   data.items.push(reminder);
   await save();
 
-  await interaction.reply({
-    content: `⏰ Oke! Aku ingatkan ${discordTime(when, 'F')} (${discordTime(when, 'R')}):\n> ${text}`,
-    flags: MessageFlags.Ephemeral,
-  });
+  await answer(interaction, `⏰ Oke! Aku ingatkan ${discordTime(when, 'F')} (${discordTime(when, 'R')}):\n> ${text}`);
 }
 
 async function handleList(interaction) {

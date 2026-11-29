@@ -6,7 +6,6 @@ const { createGuildStore } = require('../storage');
 const { allGuildIds } = require('../guildSettings');
 const { truncate, getDisplayName } = require('../utils');
 const { discordTime, MINUTE_MS, HOUR_MS, DAY_MS } = require('../time');
-const { parseWhen } = require('./reminders');
 
 const DATA_FILE = 'mabar.json';
 const TICK_MS = 30 * 1000;
@@ -76,10 +75,23 @@ async function handleMabar(interaction) {
 
   const timeText = interaction.options.getString('waktu')?.trim();
   let startAt = null;
+  let deferred = false;
   if (timeText && !/^(sekarang|now)$/i.test(timeText)) {
-    startAt = parseWhen(timeText);
-    if (!startAt || startAt - Date.now() > DAY_MS) {
-      await interaction.reply({ content: 'Format waktunya belum aku kenali (maksimal 24 jam lagi). Contoh: `20:00`, `30m`, `2j`, atau `sekarang`.', flags: MessageFlags.Ephemeral });
+    const { parseWhenSmart, needsAi } = require('../timeParse');
+    // Everyday language goes through the AI: defer so Discord doesn't time out (the card is public)
+    if (needsAi(timeText)) {
+      await interaction.deferReply();
+      deferred = true;
+    }
+    startAt = await parseWhenSmart(timeText);
+    if (!startAt || startAt - Date.now() > DAY_MS || startAt < Date.now() - MINUTE_MS) {
+      const content = 'Waktunya belum aku pahami (maksimal 24 jam lagi). Contoh: `20:00`, `30m`, `nanti malam jam 8`, atau `sekarang`.';
+      if (deferred) {
+        await interaction.editReply({ content });
+        setTimeout(() => interaction.deleteReply().catch(() => {}), 15000);
+      } else {
+        await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+      }
       return;
     }
   }
@@ -99,14 +111,19 @@ async function handleMabar(interaction) {
     startPinged: false,
   };
 
-  const message = await interaction.reply({
+  const payload = {
     content: `${interaction.user} ngajak mabar **${group.game}**!`,
     embeds: [buildEmbed(group)],
     components: buildButtons(group),
     allowedMentions: { parse: [] },
-    withResponse: true,
-  });
-  group.messageId = message.resource?.message?.id ?? null;
+  };
+  if (deferred) {
+    const message = await interaction.editReply(payload);
+    group.messageId = message.id;
+  } else {
+    const response = await interaction.reply({ ...payload, withResponse: true });
+    group.messageId = response.resource?.message?.id ?? null;
+  }
   data.groups[group.id] = group;
   await save(guildId);
 }

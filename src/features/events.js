@@ -67,32 +67,37 @@ function rolePing(event) {
   return roleId ? `<@&${roleId}> ` : '';
 }
 
+// Replies ephemerally, whether or not the reply was deferred
+function answer(interaction, content) {
+  return interaction.deferred
+    ? interaction.editReply({ content })
+    : interaction.reply({ content, flags: MessageFlags.Ephemeral });
+}
+
 async function handleCreate(interaction) {
   const title = interaction.options.getString('judul').trim();
-  const startAt = parseEventTime(
-    interaction.options.getString('tanggal'),
-    interaction.options.getString('jam'),
-  );
+  const dateText = interaction.options.getString('tanggal');
+  const timeText = interaction.options.getString('jam');
+  let startAt = parseEventTime(dateText, timeText);
+  // Everyday language ("sabtu", "besok", "jam 8 malam") is read by the AI
+  if (!startAt) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    startAt = await require('../timeParse').parseWhenSmart(`${dateText} ${timeText}`);
+  }
   const description = interaction.options.getString('deskripsi')?.trim() || null;
   const location = interaction.options.getString('lokasi')?.trim() || `Discord ${interaction.guild.name}`;
   const channel = interaction.options.getChannel('channel') ?? interaction.channel;
 
   if (!startAt) {
-    await interaction.reply({
-      content: 'Format tanggal/jam belum benar. Contoh: tanggal `05/12` atau `05/12/2026`, jam `20:00` (WIB).',
-      flags: MessageFlags.Ephemeral,
-    });
+    await answer(interaction, 'Tanggal/jamnya belum aku pahami. Contoh: tanggal `05/12` atau `sabtu depan`, jam `20:00` atau `jam 8 malam` (WIB).');
     return;
   }
   if (startAt < Date.now() + 5 * MINUTE_MS || startAt > Date.now() + 365 * DAY_MS) {
-    await interaction.reply({
-      content: 'Waktu acara harus minimal 5 menit dari sekarang dan maksimal 1 tahun ke depan.',
-      flags: MessageFlags.Ephemeral,
-    });
+    await answer(interaction, `Waktu acara harus minimal 5 menit dari sekarang dan maksimal 1 tahun ke depan (aku baca: ${discordTime(startAt, 'F')}).`);
     return;
   }
 
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!interaction.deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   // Also add it to the server's Events tab, so members can click "Interested"
   let scheduledEventId = null;

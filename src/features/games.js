@@ -565,7 +565,14 @@ async function announceMonthlyChampion(client, guildId, monthKey) {
     .setFooter({ text: 'Poin dari /tebak, /trivia, dan /sambungkata' });
 
   await channel.send({
-    content: `🎮 Selamat <@${champion.id}>, kamu **Juara Minigame** bulan ${formatMonthKey(monthKey)} dengan **${champion.points}** poin!`,
+    content: `🎮 ${(await require('../aiWriter').writeLine({
+      serverName: channel.guild.name,
+      task: `Tulis ucapan selamat singkat (1 kalimat) untuk juara minigame bulan ${formatMonthKey(monthKey)}. Sebut jumlah poinnya.`,
+      facts: { bulan: formatMonthKey(monthKey), poin: champion.points, poin_peringkat_2: ranking[1]?.points ?? null },
+      placeholders: ['{user}'],
+      maxChars: 180,
+      fallback: () => `Selamat {user}, kamu **Juara Minigame** bulan ${formatMonthKey(monthKey)} dengan **${champion.points}** poin!`,
+    })).replace('{user}', `<@${champion.id}>`)}`,
     embeds: [embed],
     allowedMentions: { users: [champion.id] },
   });

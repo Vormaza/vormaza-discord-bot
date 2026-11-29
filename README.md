@@ -30,7 +30,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - Honest about being an AI bot, and can never ping `@everyone` or roles.
 
 ### 🎮 Minigames (in #minigames)
-- **`/sambungkata`**: Indonesian word chain. Each word starts with the last syllable of the previous one (*makan → kantor → toko*). Words are checked against a list of Indonesian root words; a word nobody can continue wins instantly.
+- **`/sambungkata`**: Indonesian word chain. Each word starts with the last syllable of the previous one (*makan → kantor → toko*). Words are checked against a list of Indonesian root words, and Claude judges affixed words (*makanan*, *bermain*); a word nobody can continue wins instantly.
 - **`/tebak`**: a guessing game. Type the answer in chat, with a hint after 30 seconds.
 - **`/trivia`**: multiple-choice questions with A–D buttons.
 - **`/tebaklagu`**: guess the song. The bot plays a 15-second clip in voice and players type the title, with genres like Indonesian pop, international, K-Pop, anime, and 2000s nostalgia.
@@ -49,7 +49,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Achievements**: badges in bronze, silver, and gold tiers, earned automatically from chat, voice, awards, minigames, and time in the server. **`/lencana`** shows them and the progress to the next tier.
 - **`/aktivitas`**: your score and the current standings for this week.
 - **`/halloffame`**: past Member of the Week winners.
-- **`/profil`**: a member profile card rendered as an image (avatar, role, joined date, birthday, stats, streak, weekly progress, and badges).
+- **`/profil`**: a member profile card rendered as an image (avatar, role, joined date, birthday, stats, streak, weekly progress, and badges), with an AI-given nickname.
 - **`/daily`** and **`/weekly`**: daily and weekly check-ins with streaks. Daily check-ins come with a playful AI "fortune", weekly ones show your week so far, and long streaks earn badges.
 - **YoiGan Wrapped**: **`/wrapped`** is your year in review (messages, voice hours, most active month, favorite song, awards, and an AI-given nickname). A server-wide Wrapped is posted in #general every 31 December at 20:00 WIB.
 - Spam-resistant scoring: at most 1 message counted per minute, and voice only counts when hanging out together (≥ 2 people, not deafened).
@@ -59,8 +59,8 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Anniversaries**: a shout-out for members who have been in YoiGan for a year or more.
 - **`/event`** *(admin)*: schedule events. They're added to Discord's Events tab, and the Events role is reminded 1 hour and 10 minutes before.
 - **`/giveaway`** *(admin)*: giveaways with an **Ikut 🎉** (join) button, automatic draws, and rerolls.
-- Simple, varied **welcome and goodbye** messages, plus a **"welcome back"** for members who return after 30+ days away.
-- **`/saran`**: a suggestion box. Suggestions are posted to #feedback for 👍/👎 voting, and admins can mark them accepted, in progress, done, or rejected.
+- Simple, varied **welcome and goodbye** messages written by AI in a casual, no-cringe style (with hand-written fallbacks), plus a **"welcome back"** for members who return after 30+ days away. Award, badge, birthday, and anniversary messages are AI-written the same way.
+- **`/saran`**: a suggestion box. Suggestions are posted to #feedback for 👍/👎 voting with an AI-chosen category and a note when a similar suggestion already exists, and admins can mark them accepted, in progress, done, or rejected.
 - **Right-click a message → Apps → Laporkan ke mod**: privately report a message. It's forwarded to the mods with a link, the reason, and a short AI summary.
 - **DISBOARD bump reminder** 2 hours after a successful `/bump`.
 - **Holiday greetings**: an AI-written greeting on Indonesian national holidays (Christmas, Eid al-Fitr, Lunar New Year, Independence Day, …) and a countdown before the big ones. **`/harilibur`** lists upcoming holidays.
@@ -70,19 +70,19 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 ### 🧰 Tools
 - **`/rangkum`**: an AI summary of the latest messages in the channel.
 - **Right-click a message → Apps → Terjemahkan / Jelaskan pesan ini**: Indonesian ↔ English translation, and an explanation of slang, terms, or images (only visible to you).
-- **`/harga`**: the cheapest current price of a PC game, from Steam Indonesia (Rupiah) and other stores.
+- **`/harga`**: the cheapest current price of a PC game, from Steam Indonesia (Rupiah) and other stores. Claude picks the right game from the search results and adds a short buy-now-or-wait tip.
 - **`/lagimain`**: who's playing what right now, to find people to play with.
 - **`/mabar`**: find people to play with. A card with **Ikut** (join) / **Keluar** (leave) / **Tutup** (close) buttons pings everyone when the group is full and again at the start time.
 - **`/wishlist`**: save Steam games and get a DM when the Steam Indonesia price drops (any discount, or below your own target price).
-- **Free games**: games that are free to keep on Epic, Steam, and GOG are announced in #general automatically.
-- **`/confess`**: anonymous confessions posted to #confessions (no links or pings). Admins can look up the sender of a rule-breaking confession.
-- **`/ingatkan`**: personal reminders (`30m`, `2j`, `20:00`, …).
+- **Free games**: games that are free to keep on Epic, Steam, and GOG are announced in #general automatically, with a short Indonesian blurb written by AI.
+- **`/confess`**: anonymous confessions posted to #confessions (no links or pings). Claude holds back threats, doxxing, and harassment before they're posted; admins can look up the sender of a rule-breaking confession.
+- **`/ingatkan`**: personal reminders. Times can be written naturally (`30m`, `20:00`, `besok jam 7 malam`, `sabtu depan`), and `/mabar` and `/event` understand them too.
 - **`/help`** and **`/ping`**.
 
 ### 🛡️ Server guard
 - **Scam links**: every link is checked against public phishing domain lists ([FishFish](https://fishfish.gg) and community lists, refreshed every 12 hours), look-alike domains (`discorcl.gift`, `steamcommunlty.com`), and links whose text pretends to be another site.
 - **Hijacked accounts and spam**: the same message in 3+ channels within a minute, mass mentions, and message floods.
-- **Gray cases** (an unknown link with "free nitro"-style bait, or a brand-new account posting links) get a second opinion from Claude.
+- **Every other unknown link** (anything not on a list of common safe sites) is judged by Claude; when unsure, it's treated as safe.
 - The message is deleted, the sender is timed out and told how to secure their account, and #mod gets a report with an **undo** button. Admins and mods are never touched. Brand-new accounts and join raids are reported to #mod too.
 
 ### 🛡️ For the owner

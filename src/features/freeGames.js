@@ -1,10 +1,13 @@
 // Free games alert: games that are free to keep on Epic, Steam, and GOG are posted in each server's general channel.
-// Data from the GamerPower API (no AI, no Claude credits). Checked every 2 hours.
+// Data from the GamerPower API, checked every 2 hours. Claude writes a short, casual Indonesian blurb
+// for each game (genre, what it's like, who it suits); the English description is the fallback.
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { createGuildStore } = require('../storage');
 const { getGuildChannel, allGuildIds } = require('../guildSettings');
 const { discordTime } = require('../time');
 const { truncate } = require('../utils');
+const { generateJson, logApiError } = require('../ai');
+const { STYLE } = require('../aiWriter');
 
 const API_URL = 'https://www.gamerpower.com/api/filter?platform=epic-games-store.steam.gog&type=game';
 const USER_AGENT = 'DiscordGamePriceBot/1.0 (community Discord bot)';
@@ -54,6 +57,45 @@ async function fetchFreeGames() {
   });
 }
 
+// Game id -> Indonesian blurb (public info, written once and reused for every server)
+const blurbs = new Map();
+
+const BLURB_SCHEMA = {
+  type: 'object',
+  properties: {
+    games: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, blurb: { type: 'string' } },
+        required: ['id', 'blurb'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['games'],
+  additionalProperties: false,
+};
+
+async function writeBlurbs(games) {
+  const missing = games.filter((g) => !blurbs.has(g.id));
+  if (!missing.length) return;
+  try {
+    const { games: written } = await generateJson({
+      system: `Kamu ChatVM, bot Discord komunitas gaming Indonesia.\n${STYLE}\n\nTUGAS: untuk tiap game gratis, tulis 1-2 kalimat santai berbahasa Indonesia: genre/jenis gamenya, serunya di mana, cocok buat siapa. Pakai pengetahuanmu kalau kamu kenal gamenya; kalau tidak, cukup dari deskripsinya. Jangan mengarang fitur. Maksimal 200 karakter per game.`,
+      content: JSON.stringify(missing.map((g) => ({ id: g.id, title: cleanTitle(g.title), description: truncate(g.description ?? '', 600) }))),
+      schema: BLURB_SCHEMA,
+      maxTokens: 1500,
+      effort: 'low',
+    });
+    for (const { id, blurb } of written ?? []) {
+      if (blurb?.trim()) blurbs.set(id, truncate(blurb.trim(), 300));
+    }
+  } catch (error) {
+    logApiError('free game blurbs', error);
+  }
+}
+
 function buildEmbed(game) {
   const store = STORE_STYLES.find((s) => s.match.test(game.platforms)) ?? { name: game.platforms, color: 0x57f287 };
   const end = parseEndDate(game.end_date);
@@ -63,7 +105,7 @@ function buildEmbed(game) {
     .setColor(store.color)
     .setTitle(`🎁 ${cleanTitle(game.title)}`)
     .setURL(game.open_giveaway_url)
-    .setDescription(truncate(game.description ?? '', 300))
+    .setDescription(blurbs.get(game.id) ?? truncate(game.description ?? '', 300))
     .addFields(
       { name: 'Harga', value: worth, inline: true },
       { name: 'Toko', value: store.name, inline: true },
@@ -82,6 +124,7 @@ async function checkFreeGames(client) {
     return;
   }
 
+  await writeBlurbs(games.slice(0, 15));
   for (const guildId of allGuildIds(client)) {
     const channel = getGuildChannel(client, guildId, 'generalChannelId');
     if (channel) await postFreeGames(guildId, channel, games);
@@ -127,4 +170,4 @@ function startFreeGames(client) {
   checkFreeGames(client).catch(console.error);
 }
 
-module.exports = { startFreeGames, fetchFreeGames, buildEmbed, cleanTitle };
+module.exports = { startFreeGames, fetchFreeGames, buildEmbed, cleanTitle, writeBlurbs };

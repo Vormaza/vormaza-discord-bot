@@ -4,7 +4,7 @@
 //  1. Links against public phishing domain lists (FishFish + community lists, refreshed every 12 hours)
 //  2. Look-alike domains ("discorcl.gift", "steamcommunlty.com") and links whose text pretends to be another site
 //  3. The same message posted in 3+ channels within a minute (typical hijacked account), mass mentions, floods
-//  4. Gray cases (unknown link + "free nitro"-style text, or a brand-new account posting links) → Claude decides
+//  4. Every other link to a site not on the safe list → Claude judges it (if unsure: not a scam)
 // What it does: deletes the message, times the sender out, DMs them, and reports to #mod with an undo button.
 // Admins/mods (Manage Messages) are never touched. New-account joins and join raids are reported to #mod.
 const {
@@ -35,7 +35,7 @@ const FLOOD_MESSAGES = 12; // fast typers send a lot of short messages; only rea
 const MASS_MENTIONS = 5;
 const RAID_WINDOW_MS = 60 * 1000;
 const RAID_JOINS = 10;
-const AI_CHECKS_PER_MINUTE = 10;
+const AI_CHECKS_PER_MINUTE = 60; // every unknown link is checked; this only caps a flood
 
 // Real sites that look-alike checks compare against (and never flag)
 const OFFICIAL_DOMAINS = [
@@ -45,6 +45,10 @@ const OFFICIAL_DOMAINS = [
   'minecraft.net', 'mojang.com', 'hoyoverse.com', 'mihoyo.com', 'youtube.com', 'youtu.be', 'tenor.com', 'giphy.com',
   'x.com', 'twitter.com', 'instagram.com', 'tiktok.com', 'github.com', 'google.com', 'spotify.com', 'xbox.com',
   'playstation.com', 'nintendo.com', 'garena.com', 'mobilelegends.com', 'reddit.com', 'twitch.com',
+  // Common, safe sites shared in chat (not sent to the AI check)
+  'imgur.com', 'soundcloud.com', 'wikipedia.org', 'fandom.com', 'facebook.com', 'fb.watch', 'threads.net',
+  'gog.com', 'itch.io', 'humblebundle.com', 'shopee.co.id', 'tokopedia.com', 'tokopedia.link', 'cheapshark.com',
+  'gamerpower.com', 'vormaza.com', 'medal.tv', 'streamable.com', 'twitter.com', 'vxtwitter.com', 'fxtwitter.com',
 ];
 const BRANDS = ['discord', 'discordapp', 'steamcommunity', 'steampowered', 'roblox', 'twitch', 'epicgames', 'minecraft', 'valorant', 'hoyoverse', 'genshin'];
 const SCAM_WORDS = /\b(nitro|free|gratis|gift|hadiah|giveaway|airdrop|claim|klaim|steam\s*gift|crypto|nft|bonus|promo|\$\d+|robux|skin)\b/i;
@@ -181,7 +185,7 @@ async function askAi(text, context) {
       system: AI_PROMPT,
       content: `${context}\n\nMessage:\n${truncate(text, 1500)}`,
       schema: AI_SCHEMA,
-      maxTokens: 300,
+      maxTokens: 2048,
       effort: 'low',
     });
   } catch (error) {
@@ -324,13 +328,13 @@ async function handleGuardMessage(message) {
     return true;
   }
 
-  // 5. Gray cases → AI decides
+  // 5. Every other unknown link → AI decides (if unsure: not a scam)
   const hasLink = extractHosts(text).some((host) => !isOfficial(host));
   const newAccount = Date.now() - message.author.createdTimestamp < NEW_ACCOUNT_MS;
-  if (linkCheck?.level === 'suspicious' || (hasLink && newAccount)) {
+  if (linkCheck?.level === 'suspicious' || hasLink) {
     const context = `Author account age: ${Math.floor((Date.now() - message.author.createdTimestamp) / DAY_MS)} days. `
       + `Joined the server ${Math.floor((Date.now() - (message.member?.joinedTimestamp ?? Date.now())) / DAY_MS)} days ago. `
-      + `Rule-based hint: ${linkCheck?.reason ?? 'new account posting a link'}.`;
+      + `Rule-based hint: ${linkCheck?.reason ?? (newAccount ? 'new account posting an unknown link' : 'unknown link, no red flags from the rules')}.`;
     const verdict = await askAi(message.content, context);
     if (verdict?.scam) {
       await punish(message, { title: 'Scam terdeteksi (dicek AI)', reason: verdict.reason, timeoutMs: SCAM_TIMEOUT_MS });

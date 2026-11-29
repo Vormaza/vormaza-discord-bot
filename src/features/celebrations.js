@@ -4,6 +4,7 @@ const { MessageFlags } = require('discord.js');
 const { createGuildStore } = require('../storage');
 const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
 const { CELEBRATION_HOUR_WIB } = require('../config');
+const { writeLine } = require('../aiWriter');
 const { getRandomItem, getDisplayName } = require('../utils');
 const {
   getWibParts,
@@ -179,17 +180,35 @@ async function announceToday(client, guildId) {
     .sort((a, b) => b.years - a.years);
 
   if (birthdayIds.length) {
+    const line = await writeLine({
+      serverName: guild.name,
+      task: `Tulis ucapan ulang tahun singkat (1-2 kalimat) untuk ${birthdayIds.length > 1 ? `${birthdayIds.length} member sekaligus` : 'satu member'}.`,
+      facts: { jumlah_orang: birthdayIds.length, contoh_gaya: BIRTHDAY_MESSAGES.slice(0, 2) },
+      placeholders: ['{users}'],
+      maxChars: 180,
+      fallback: () => getRandomItem(BIRTHDAY_MESSAGES),
+    });
     await channel.send({
-      content: getRandomItem(BIRTHDAY_MESSAGES).replace('{users}', joinMentions(birthdayIds)),
+      content: line.replace('{users}', joinMentions(birthdayIds)),
       allowedMentions: { users: birthdayIds },
     });
   }
   if (anniversaries.length) {
     const pinged = anniversaries.slice(0, MAX_LISTED_ANNIVERSARIES).map((a) => a.id);
-    await channel.send({
-      content: buildAnniversaryMessage(anniversaries, guild.name),
-      allowedMentions: { users: pinged },
-    });
+    let content = buildAnniversaryMessage(anniversaries, guild.name);
+    if (anniversaries.length === 1) {
+      const [{ id, years }] = anniversaries;
+      const line = await writeLine({
+        serverName: guild.name,
+        task: `Tulis ucapan singkat (1-2 kalimat) karena hari ini tepat ${years} tahun seorang member gabung di server. Sebut angka tahunnya.`,
+        facts: { tahun: years, server: guild.name },
+        placeholders: ['{user}'],
+        maxChars: 180,
+        fallback: () => buildAnniversaryMessage([{ id: '{user}', years }], guild.name).replace('<@{user}>', '{user}'),
+      });
+      content = line.replace('{user}', `<@${id}>`);
+    }
+    await channel.send({ content, allowedMentions: { users: pinged } });
   }
 
   console.log(`🎂 Daily celebrations (${guildId}): ${birthdayIds.length} birthday(s), ${anniversaries.length} anniversary(ies)`);

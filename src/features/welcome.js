@@ -1,5 +1,8 @@
-// Welcome new members and say goodbye when they leave (in each server's general channel)
+// Welcome new members and say goodbye when they leave (in each server's general channel).
+// The lines are written by AI in the same simple style as the examples below; the examples are
+// also the fallback when the AI is unavailable.
 const { escapeMarkdown } = require('discord.js');
+const { writeLine } = require('../aiWriter');
 const { getGuildChannel } = require('../guildSettings');
 const { getRandomItem, getDisplayName } = require('../utils');
 
@@ -102,13 +105,28 @@ function recordChange(member, type) {
   require('./activity').recordMemberChange(member.guild.id, type);
 }
 
+// A few of the hand-written lines, so the AI copies their simple style
+function styleExamples(count = 4) {
+  return Array.from({ length: count }, () => buildWelcomeMessage('{user}', '{server}'));
+}
+
 async function handleMemberJoin(member) {
   if (member.user?.bot) return; // don't welcome bots added by admins
   recordChange(member, 'join');
   try {
     const channel = getWelcomeChannel(member);
     if (!channel) return;
-    await channel.send(buildWelcomeMessage(`${member}`, member.guild.name));
+    const serverName = member.guild.name;
+    const line = await writeLine({
+      serverName,
+      task: 'Tulis satu sapaan selamat datang untuk member baru: 1 kalimat sapaan + boleh 1 kalimat pendek tambahan. '
+        + 'Variasikan, tapi tetap sesimpel contoh-contoh ini.',
+      facts: { server: serverName, contoh_gaya: styleExamples().map((t) => t.replace('{server}', serverName)) },
+      placeholders: ['{user}'],
+      maxChars: 140,
+      fallback: () => buildWelcomeMessage('{user}', serverName),
+    });
+    await channel.send({ content: line.replace('{user}', `${member}`), allowedMentions: { users: [member.id] } });
     console.log(`👋 Welcomed new member: ${member.user.tag}`);
   } catch (error) {
     console.error('Error sending welcome message:', error.message);
@@ -122,7 +140,16 @@ async function handleMemberLeave(member) {
     const channel = getWelcomeChannel(member);
     if (!channel) return;
     const name = getDisplayName(member, member.user);
-    await channel.send({ content: buildGoodbyeMessage(name), allowedMentions: { parse: [] } });
+    const months = member.joinedTimestamp ? require('./profile').formatMembership(member.joinedTimestamp) : null;
+    const line = await writeLine({
+      serverName: member.guild.name,
+      task: 'Tulis satu kalimat pamitan singkat untuk member yang keluar dari server. Netral dan ramah, jangan sedih berlebihan.',
+      facts: { lama_di_server: months, contoh_gaya: GOODBYE_MESSAGES.slice(0, 4) },
+      placeholders: ['{user}'],
+      maxChars: 120,
+      fallback: () => getRandomItem(GOODBYE_MESSAGES),
+    });
+    await channel.send({ content: line.replace('{user}', `**${escapeMarkdown(name)}**`), allowedMentions: { parse: [] } });
     console.log(`🚪 Member left: ${member.user?.tag ?? name}`);
   } catch (error) {
     console.error('Error sending goodbye message:', error.message);

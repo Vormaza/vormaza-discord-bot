@@ -33,7 +33,10 @@ function buildEmbed(suggestion) {
     .setAuthor({ name: suggestion.authorName, iconURL: suggestion.authorAvatar ?? undefined })
     .setTitle(`💡 Saran #${suggestion.id}`)
     .setDescription(suggestion.text)
-    .addFields({ name: 'Status', value: status.label })
+    .addFields({ name: 'Status', value: status.label, inline: true });
+  if (suggestion.category) embed.addFields({ name: 'Kategori', value: suggestion.category, inline: true });
+  if (suggestion.similarTo) embed.addFields({ name: 'Mirip', value: `Saran #${suggestion.similarTo}`, inline: true });
+  embed
     .setFooter({ text: 'Vote pakai 👍 / 👎 • Kirim saranmu pakai /saran kirim' });
   if (suggestion.note) embed.addFields({ name: 'Catatan admin', value: suggestion.note });
   return embed;
@@ -59,7 +62,13 @@ async function handleSubmit(interaction) {
     return;
   }
 
+  // AI: category and whether a similar open suggestion already exists (can take a second or two)
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const { category, similarTo } = await classify(text, data);
+
   const suggestion = {
+    category,
+    similarTo,
     id: data.nextId++,
     authorId: interaction.user.id,
     authorName: getDisplayName(interaction.member, interaction.user),
@@ -80,7 +89,7 @@ async function handleSubmit(interaction) {
   } catch (error) {
     data.nextId -= 1;
     console.error('Error posting suggestion:', error.message);
-    await interaction.reply({ content: 'Gagal mengirim saran, coba lagi nanti ya 🙏', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('Gagal mengirim saran, coba lagi nanti ya 🙏');
     return;
   }
 
@@ -89,10 +98,41 @@ async function handleSubmit(interaction) {
   lastPostByUser.set(cooldownKey, Date.now());
   await save(guildId);
 
-  await interaction.reply({
-    content: `💡 Makasih! Saranmu sudah diposting sebagai **#${suggestion.id}** di ${channel}: ${message.url}`,
-    flags: MessageFlags.Ephemeral,
-  });
+  const similarNote = similarTo ? `\nSaran mirip sudah ada di **#${similarTo}**, kasih 👍 di sana juga ya.` : '';
+  await interaction.editReply(`💡 Makasih! Saranmu sudah diposting sebagai **#${suggestion.id}** di ${channel}: ${message.url}${similarNote}`);
+}
+
+const CATEGORIES = ['Fitur bot', 'Event & kegiatan', 'Channel & role', 'Aturan & moderasi', 'Game & minigame', 'Lainnya'];
+const CLASSIFY_SCHEMA = {
+  type: 'object',
+  properties: {
+    category: { type: 'string', enum: CATEGORIES },
+    similar_to: { type: ['integer', 'null'] },
+  },
+  required: ['category', 'similar_to'],
+  additionalProperties: false,
+};
+
+// AI category + the number of an open suggestion that asks for basically the same thing (or null)
+async function classify(text, data) {
+  const open = Object.values(data.items)
+    .filter((s) => ['menunggu', 'diterima', 'dikerjakan'].includes(s.status))
+    .slice(-40)
+    .map((s) => ({ id: s.id, text: truncate(s.text, 200) }));
+  try {
+    const result = await require('../ai').generateJson({
+      system: 'Classify a Discord server suggestion into one category, and if one of the open suggestions asks for basically the same thing, give its id (otherwise null).',
+      content: JSON.stringify({ new_suggestion: text, open_suggestions: open }),
+      schema: CLASSIFY_SCHEMA,
+      maxTokens: 2048,
+      effort: 'low',
+    });
+    const similarTo = open.some((s) => s.id === result.similar_to) ? result.similar_to : null;
+    return { category: CATEGORIES.includes(result.category) ? result.category : null, similarTo };
+  } catch (error) {
+    require('../ai').logApiError('saran classify', error);
+    return { category: null, similarTo: null };
+  }
 }
 
 async function handleRespond(interaction) {

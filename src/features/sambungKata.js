@@ -61,6 +61,36 @@ function pickOpeningWord() {
   return 'makan';
 }
 
+// Words not in the root-word list (e.g. "makanan", "bermain") are judged by the AI: real Indonesian words
+// (with affixes) count, slang, names, and made-up words don't. Verdicts are remembered.
+const aiVerdicts = new Map(); // word -> boolean
+const WORD_SCHEMA = {
+  type: 'object',
+  properties: { valid: { type: 'boolean' } },
+  required: ['valid'],
+  additionalProperties: false,
+};
+
+async function isValidByAi(word) {
+  if (aiVerdicts.has(word)) return aiVerdicts.get(word);
+  try {
+    const { valid } = await require('../ai').generateJson({
+      system: 'Is this a real standard Indonesian word as found in KBBI, including words with affixes (e.g. "makanan", "bermain", "kesehatan")? '
+        + 'Not valid: slang, abbreviations, names, foreign words not absorbed into Indonesian, typos, made-up words.',
+      content: word,
+      schema: WORD_SCHEMA,
+      maxTokens: 2048,
+      effort: 'low',
+    });
+    aiVerdicts.set(word, Boolean(valid));
+    if (aiVerdicts.size > 5000) aiVerdicts.delete(aiVerdicts.keys().next().value);
+    return Boolean(valid);
+  } catch (error) {
+    require('../ai').logApiError('sambung kata word', error);
+    return false; // without the AI, only dictionary words count
+  }
+}
+
 // Called from games.js (shares its one-game-per-channel lock)
 async function startSambungKata(interaction, { claimChannel, releaseChannel, checkMinigameChannel }) {
   if (!(await checkMinigameChannel(interaction))) return;
@@ -87,12 +117,12 @@ async function startSambungKata(interaction, { claimChannel, releaseChannel, che
     .setTitle('🔗 Sambung Kata')
     .setDescription(
       `Kata pertama: **${word}**\nKata berikutnya harus diawali **${game.syllable}**\n\n`
-      + '• Ketik satu kata dasar bahasa Indonesia yang diawali suku kata terakhir kata sebelumnya\n'
+      + '• Ketik satu kata bahasa Indonesia (boleh berimbuhan) yang diawali suku kata terakhir kata sebelumnya\n'
       + '• Kata tidak boleh dipakai dua kali, dan tidak boleh jawab dua kali berturut-turut\n'
       + `• ${TURN_MS / 1000} detik tanpa jawaban benar → yang terakhir menjawab **menang** (+${WIN_POINTS} poin)\n`
       + '• Kasih kata yang tidak bisa disambung lagi ("kata mati") → langsung menang!',
     )
-    .setFooter({ text: 'Kamus: kata dasar KBBI (Sastrawi)' });
+    .setFooter({ text: 'Kamus: kata dasar KBBI (Sastrawi), kata berimbuhan dinilai AI' });
   await interaction.reply({ embeds: [embed] });
   armTimer(game);
 }
@@ -143,8 +173,14 @@ async function handleSambungMessage(game, message) {
     return true;
   }
   if (!WORDS.has(word)) {
-    await message.react('❌').catch(() => {});
-    return true;
+    const expected = game.syllable;
+    const valid = await isValidByAi(word);
+    // Someone else answered while the AI was thinking: this word is now too late
+    if (game.syllable !== expected || game.used.has(word)) return true;
+    if (!valid) {
+      await message.react('❌').catch(() => {});
+      return true;
+    }
   }
 
   game.used.add(word);

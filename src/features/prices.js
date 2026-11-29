@@ -137,10 +137,55 @@ function addAlternatives(embed, names) {
 // { embed, relevant } for a title, or null if no store knows it. Throws if CheapShark is unreachable.
 // Steam first (popularity order, Rupiah price), then CheapShark for other stores;
 // games that aren't on Steam fall back to a CheapShark title search.
+// AI picks which search result the member meant (e.g. "elden ring" → the base game, not a DLC or
+// soundtrack). Exact title matches skip the AI. Falls back to the first relevant result.
+const PICK_SCHEMA = {
+  type: 'object',
+  properties: { index: { type: ['integer', 'null'] } },
+  required: ['index'],
+  additionalProperties: false,
+};
+
+async function pickGame(query, items) {
+  const fallback = items.find((item) => isRelevant(item.name, query)) ?? items[0];
+  if (items.length < 2 || squash(items[0].name) === squash(query)) return fallback;
+  try {
+    const { index } = await generateJson({
+      system: 'A member typed a game name to check its price. From the numbered Steam search results, pick the game they most likely mean: prefer the main game over DLC, soundtracks, demos, or bundles unless they asked for those. If none fits, index = null.',
+      content: `Typed: ${query}\n${items.map((item, i) => `${i}. ${item.name}`).join('\n')}`,
+      schema: PICK_SCHEMA,
+      maxTokens: 2048,
+      effort: 'low',
+    });
+    return Number.isInteger(index) && items[index] ? items[index] : fallback;
+  } catch (error) {
+    logApiError('harga pick', error);
+    return fallback;
+  }
+}
+
+// One or two casual sentences: buy now or wait for a sale (from the price data in the embed)
+async function buyAdvice(embed, serverName) {
+  const data = embed.data ?? embed;
+  const facts = [data.title, ...(data.fields ?? []).filter((f) => !/Bukan game ini/.test(f.name)).map((f) => `${f.name}: ${f.value}`)]
+    .join('\n')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/<t:(\d+):\w>/g, (_, s) => new Date(Number(s) * 1000).toISOString().slice(0, 10));
+  const line = await require('../aiWriter').writeLine({
+    serverName,
+    task: 'Dari data harga game ini, kasih saran beli dalam 1-2 kalimat: worth dibeli sekarang atau mending tunggu diskon. '
+      + 'Bandingkan harga sekarang dengan harga termurah sepanjang masa kalau ada. Jangan mengarang angka.',
+    facts: { data_harga: facts, hari_ini: new Date().toISOString().slice(0, 10) },
+    maxChars: 220,
+    fallback: () => '',
+  });
+  return line || null;
+}
+
 async function findGameEmbed(query) {
   const items = await searchSteam(query);
   if (items.length) {
-    const game = items.find((item) => isRelevant(item.name, query)) ?? items[0];
+    const game = await pickGame(query, items);
     const others = items.filter((item) => item !== game).map((item) => item.name);
     const steamPriceText = formatSteamSearchPrice(game.price);
     let embed = null;
@@ -192,7 +237,7 @@ async function correctTitle(query) {
       system: CORRECT_TITLE_PROMPT,
       content: query,
       schema: CORRECT_TITLE_SCHEMA,
-      maxTokens: 100,
+      maxTokens: 2048,
       effort: 'low',
     });
     const cleaned = title?.trim().slice(0, 100);
@@ -226,6 +271,8 @@ async function handleHarga(interaction) {
       await interaction.editReply(`Game **${query}** tidak ditemukan. Coba tulis judulnya dalam bahasa Inggris atau lebih lengkap.`);
       return;
     }
+    const advice = await buyAdvice(embed, interaction.guild?.name ?? 'Discord');
+    if (advice) embed.addFields({ name: '💡 Saran', value: advice });
     await interaction.editReply({ content, embeds: [embed], allowedMentions: { parse: [] } });
   } catch (error) {
     console.error('Price search failed:', error.message);
@@ -233,4 +280,4 @@ async function handleHarga(interaction) {
   }
 }
 
-module.exports = { handleHarga, findGameEmbed, correctTitle, searchSteam, isRelevant, rupiah };
+module.exports = { handleHarga, findGameEmbed, correctTitle, searchSteam, isRelevant, rupiah, pickGame };

@@ -50,6 +50,14 @@ async function handleSend(interaction) {
     return;
   }
 
+  // AI check before it goes public (threats, doxxing, harassment of a real person, ...)
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const verdict = await moderate(text, interaction.guild.name);
+  if (verdict) {
+    await interaction.editReply(`🚫 Confession-nya tidak bisa diposting: ${verdict}. Coba tulis ulang tanpa bagian itu ya.`);
+    return;
+  }
+
   // Reserve the number before sending, so two confessions at once never share a number
   const number = data.nextNumber;
   data.nextNumber += 1;
@@ -66,14 +74,44 @@ async function handleSend(interaction) {
   } catch (error) {
     if (data.nextNumber === number + 1) data.nextNumber = number; // give the number back
     console.error('Error posting confession:', error.message);
-    await interaction.reply({ content: 'Gagal mengirim confession, coba lagi nanti ya 🙏', flags: MessageFlags.Ephemeral });
+    await interaction.editReply('Gagal mengirim confession, coba lagi nanti ya 🙏');
     return;
   }
 
   data.items[number] = { authorId: interaction.user.id, messageId: message.id, createdAt: Date.now() };
   lastSentAt.set(cooldownKey, Date.now());
   await save(guildId);
-  await interaction.reply({ content: `🤫 Confession **#${number}** sudah terkirim tanpa nama: ${message.url}`, flags: MessageFlags.Ephemeral });
+  await interaction.editReply(`🤫 Confession **#${number}** sudah terkirim tanpa nama: ${message.url}`);
+}
+
+const MODERATION_SCHEMA = {
+  type: 'object',
+  properties: { allowed: { type: 'boolean' }, reason: { type: 'string' } },
+  required: ['allowed', 'reason'],
+  additionalProperties: false,
+};
+
+// Returns a short reason if the confession must not be posted, or null if it's fine.
+// Normal confessions (crushes, feelings, venting, jokes, mild swearing) are allowed. If the AI fails,
+// the confession is posted (the old behavior).
+async function moderate(text, serverName) {
+  try {
+    const { allowed, reason } = await require('../ai').generateJson({
+      system: `You review anonymous confessions before they are posted in the Discord server "${serverName}" (Indonesian community).
+Block ONLY: threats or violence against someone, doxxing or personal info (addresses, phone numbers, real full names with accusations),
+targeted harassment or humiliation of a specific identifiable person, sexual content involving minors, explicit sexual content,
+hate against a group, or self-harm encouragement. Everything else is allowed: crushes, feelings, venting, secrets, jokes, mild swearing.
+If unsure, allow. reason: a short casual Indonesian phrase (empty when allowed).`,
+      content: text,
+      schema: MODERATION_SCHEMA,
+      maxTokens: 2048,
+      effort: 'low',
+    });
+    return allowed === false ? (reason?.trim() || 'isinya melanggar aturan') : null;
+  } catch (error) {
+    require('../ai').logApiError('confess check', error);
+    return null;
+  }
 }
 
 // Admins only: who sent confession #N (for rule-breaking confessions)

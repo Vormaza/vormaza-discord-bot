@@ -154,7 +154,7 @@ const COMMAND_DEFINITIONS = [
       .setRequired(true))
     .addStringOption((option) => option
       .setName('waktu')
-      .setDescription('Kapan mulai, contoh: 20:00, 30m, 2j, sekarang')
+      .setDescription('Kapan mulai, contoh: 20:00, 2j, nanti malam jam 8, sekarang')
       .setMaxLength(20))
     .addStringOption((option) => option
       .setName('catatan')
@@ -412,7 +412,7 @@ const COMMAND_DEFINITIONS = [
       .setDescription('Buat pengingat baru')
       .addStringOption((option) => option
         .setName('waktu')
-        .setDescription('Kapan? Contoh: 30m, 2j, 1j30m, 1 hari, 20:00')
+        .setDescription('Kapan? Contoh: 30m, 2j, 20:00, besok jam 7 malam, sabtu depan')
         .setRequired(true))
       .addStringOption((option) => option
         .setName('pesan')
@@ -443,11 +443,11 @@ const COMMAND_DEFINITIONS = [
         .setRequired(true))
       .addStringOption((option) => option
         .setName('tanggal')
-        .setDescription('Contoh: 05/12 atau 05/12/2026')
+        .setDescription('Contoh: 05/12, 05/12/2026, besok, sabtu depan')
         .setRequired(true))
       .addStringOption((option) => option
         .setName('jam')
-        .setDescription('Jam mulai (WIB), contoh: 20:00')
+        .setDescription('Jam mulai (WIB), contoh: 20:00 atau jam 8 malam')
         .setRequired(true))
       .addStringOption((option) => option
         .setName('deskripsi')

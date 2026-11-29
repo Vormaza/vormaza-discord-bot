@@ -118,7 +118,7 @@ async function handleWrapped(interaction) {
       system: memberPrompt(interaction.guild.name),
       content: JSON.stringify({ ...stats, voiceHours: Math.round(stats.voiceMinutes / 60) }),
       schema: MEMBER_SCHEMA,
-      maxTokens: 512,
+      maxTokens: 2048,
       effort: 'low',
     });
   } catch (error) {

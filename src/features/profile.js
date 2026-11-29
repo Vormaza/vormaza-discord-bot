@@ -121,13 +121,40 @@ async function handleProfil(interaction) {
   checkAchievements(interaction.client, user, member);
   await interaction.deferReply();
 
+  // The AI nickname is written while the card is drawn
+  const nicknamePromise = writeNickname(user, member, interaction.guildId);
   try {
     const file = await buildCardImage(user, member, interaction.guildId);
-    await interaction.editReply({ files: [file], allowedMentions: { parse: [] } });
+    await interaction.editReply({ content: await nicknamePromise, files: [file], allowedMentions: { parse: [] } });
   } catch (error) {
     console.error('Error drawing profile card:', error.message);
-    await interaction.editReply({ embeds: [buildCardEmbed(user, member, interaction.guildId)], allowedMentions: { parse: [] } });
+    await interaction.editReply({ content: await nicknamePromise, embeds: [buildCardEmbed(user, member, interaction.guildId)], allowedMentions: { parse: [] } });
   }
+}
+
+// "✨ Penunggu Voice Malam — ..." from the member's stats in this server (empty if the AI fails)
+async function writeNickname(user, member, guildId) {
+  const allTime = getAllTimeStats(guildId, user.id);
+  const motw = getMotwStats(guildId, user.id);
+  const games = getMinigameStats(guildId, user.id);
+  const streaks = getStreakStats(guildId, user.id);
+  const line = await require('../aiWriter').writeLine({
+    serverName: member.guild.name,
+    task: 'Kasih julukan lucu 2-4 kata untuk member ini berdasarkan datanya, lalu tanda " — " dan 1 kalimat pendek kenapa. '
+      + 'Contoh gaya: Penunggu Voice Malam — hampir tiap malam nongkrong di voice. Jangan menghina. Kalau datanya masih sedikit, bikin julukan ringan aja.',
+    facts: {
+      lama_di_server: member.joinedTimestamp ? formatMembership(member.joinedTimestamp) : null,
+      total_pesan: allTime.messages,
+      jam_voice: Math.floor(allTime.voiceMinutes / 60),
+      member_of_the_week_menang: motw.wins,
+      poin_minigame: games.allTimePoints,
+      streak_harian: streaks.dailyCurrent,
+      lencana: getEarnedBadges(guildId, user.id).map(({ achievement }) => achievement.name),
+    },
+    maxChars: 140,
+    fallback: () => '',
+  });
+  return line ? `✨ ${line}` : undefined;
 }
 
 module.exports = { handleProfil, formatMembership };

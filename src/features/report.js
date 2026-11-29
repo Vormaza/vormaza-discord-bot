@@ -62,7 +62,7 @@ async function summarize(message, reason) {
     return await generateText({
       system: SUMMARY_SYSTEM_PROMPT,
       content: `Pesan yang dilaporkan:\n${describeMessage(message, 1500) || '(kosong)'}\n\nAlasan pelapor: ${reason || '(tidak diisi)'}`,
-      maxTokens: 512,
+      maxTokens: 2048,
     });
   } catch (error) {
     logApiError('report summary', error);

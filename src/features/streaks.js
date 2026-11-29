@@ -70,7 +70,7 @@ function streakFlames(n) {
 
 async function getFortune(name, serverName) {
   try {
-    const text = await generateText({ system: fortunePrompt(serverName), content: `Nama member: ${name}`, maxTokens: 200 });
+    const text = await generateText({ system: fortunePrompt(serverName), content: `Nama member: ${name}`, maxTokens: 2048 });
     if (text) return text.slice(0, 300);
   } catch (error) {
     logApiError('daily fortune', error);

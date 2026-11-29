@@ -79,7 +79,7 @@ async function writeGreeting(name, serverName) {
     return await generateText({
       system: greetingPrompt(serverName),
       content: `Tulis ucapan untuk: ${name}`,
-      maxTokens: 512,
+      maxTokens: 2048,
     });
   } catch (error) {
     logApiError('holiday greeting', error);

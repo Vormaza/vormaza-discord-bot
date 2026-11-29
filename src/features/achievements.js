@@ -114,13 +114,23 @@ function checkAchievements(client, user, member) {
 
   if (!fresh.length) return;
   const channel = getGuildChannel(client, guildId, 'generalChannelId');
+  if (!channel) return;
   const lines = fresh.map(({ achievement, tier }) => (
     `**${badgeLabel(achievement, tier)}**: ${achievement.format(achievement.tiers[tier])}`
   ));
-  channel?.send({
-    content: `🏅 Selamat ${user}! Kamu dapat lencana baru:\n${lines.join('\n')}`,
-    allowedMentions: { users: [user.id] },
-  }).catch((error) => console.error('Error announcing achievement:', error.message));
+  require('../aiWriter').writeLine({
+    serverName: channel.guild.name,
+    task: 'Tulis 1 kalimat pendek untuk memberi selamat karena member dapat lencana baru. Daftar lencananya ditampilkan terpisah di bawah, jadi jangan diulang semua.',
+    facts: { lencana: fresh.map(({ achievement, tier }) => `${achievement.name} (${TIER_NAMES[tier]}): ${achievement.format(achievement.tiers[tier])}`) },
+    placeholders: ['{user}'],
+    maxChars: 140,
+    fallback: () => 'Selamat {user}! Kamu dapat lencana baru:',
+  })
+    .then((line) => channel.send({
+      content: `🏅 ${line.replace('{user}', `${user}`)}\n${lines.join('\n')}`,
+      allowedMentions: { users: [user.id] },
+    }))
+    .catch((error) => console.error('Error announcing achievement:', error.message));
 }
 
 // "🥇💬 🥈🎙️" for /profil
