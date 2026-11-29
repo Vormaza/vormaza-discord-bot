@@ -1,0 +1,389 @@
+// Server guard (YoiGan only): catches scam links, hijacked accounts, and spam.
+// What it checks:
+//  1. Links against public phishing domain lists (FishFish + community lists, refreshed every 12 hours)
+//  2. Look-alike domains ("discorcl.gift", "steamcommunlty.com") and links whose text pretends to be another site
+//  3. The same message posted in 3+ channels within a minute (typical hijacked account), mass mentions, floods
+//  4. Gray cases (unknown link + "free nitro"-style text, or a brand-new account posting links) → Claude decides
+// What it does: deletes the message, times the sender out, DMs them, and reports to #mod with an undo button.
+// Admins/mods (Manage Messages) are never touched. New-account joins and join raids are reported to #mod.
+const {
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, PermissionFlagsBits,
+} = require('discord.js');
+const { loadJson, saveJson } = require('../storage');
+const { generateJson, logApiError } = require('../ai');
+const { YOIGAN_GUILD_ID, MOD_CHANNEL_ID, OWNER_ID } = require('../config');
+const { truncate } = require('../utils');
+const { discordTime, DAY_MS, HOUR_MS, MINUTE_MS } = require('../time');
+
+const DOMAIN_SOURCES = [
+  { url: 'https://api.fishfish.gg/v1/domains?category=phishing', parse: (body) => JSON.parse(body) },
+  { url: 'https://raw.githubusercontent.com/nikolaischunk/discord-phishing-links/main/domain-list.json', parse: (body) => JSON.parse(body).domains },
+  { url: 'https://raw.githubusercontent.com/Discord-AntiScam/scam-links/main/list.txt', parse: (body) => body.split('\n') },
+];
+const DOMAIN_FILE = 'phishing-domains.json';
+const REFRESH_MS = 12 * HOUR_MS;
+
+const SCAM_TIMEOUT_MS = HOUR_MS;
+const FLOOD_TIMEOUT_MS = 10 * MINUTE_MS;
+const NEW_ACCOUNT_MS = 7 * DAY_MS;
+const DUPLICATE_WINDOW_MS = 60 * 1000;
+const DUPLICATE_CHANNELS = 3;
+const FLOOD_WINDOW_MS = 10 * 1000;
+const FLOOD_MESSAGES = 8;
+const MASS_MENTIONS = 5;
+const RAID_WINDOW_MS = 60 * 1000;
+const RAID_JOINS = 10;
+const AI_CHECKS_PER_MINUTE = 10;
+
+// Real sites that look-alike checks compare against (and never flag)
+const OFFICIAL_DOMAINS = [
+  'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media', 'discord.gift', 'discord.new',
+  'discordstatus.com', 'discord.dev', 'steamcommunity.com', 'steampowered.com', 'steamstatic.com', 'steam-chat.com',
+  'steamdeck.com', 'roblox.com', 'twitch.tv', 'epicgames.com', 'riotgames.com', 'playvalorant.com', 'leagueoflegends.com',
+  'minecraft.net', 'mojang.com', 'hoyoverse.com', 'mihoyo.com', 'youtube.com', 'youtu.be', 'tenor.com', 'giphy.com',
+  'x.com', 'twitter.com', 'instagram.com', 'tiktok.com', 'github.com', 'google.com', 'spotify.com', 'xbox.com',
+  'playstation.com', 'nintendo.com', 'garena.com', 'mobilelegends.com', 'reddit.com', 'twitch.com',
+];
+const BRANDS = ['discord', 'discordapp', 'steamcommunity', 'steampowered', 'roblox', 'twitch', 'epicgames', 'minecraft', 'valorant', 'hoyoverse', 'genshin'];
+const SCAM_WORDS = /\b(nitro|free|gratis|gift|hadiah|giveaway|airdrop|claim|klaim|steam\s*gift|crypto|nft|bonus|promo|\$\d+|robux|skin)\b/i;
+
+let phishingDomains = new Set(loadJson(DOMAIN_FILE, { domains: [] }).domains);
+const recentByUser = new Map(); // userId -> [{ key, channelId, messageId, at }]
+let recentJoins = [];
+let lastRaidAlertAt = 0;
+let aiChecks = [];
+
+// ── Domain lists ──────────────────────────────────────────
+
+async function refreshDomains() {
+  const domains = new Set();
+  let sourcesOk = 0;
+  for (const source of DOMAIN_SOURCES) {
+    try {
+      const response = await fetch(source.url, {
+        headers: { 'User-Agent': 'ChatVM-Discord-Bot (YoiGan community server guard)' },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      for (const domain of source.parse(await response.text())) {
+        const clean = String(domain).trim().toLowerCase();
+        if (clean && !clean.startsWith('#')) domains.add(clean);
+      }
+      sourcesOk += 1;
+    } catch (error) {
+      console.error(`Guard: domain list ${new URL(source.url).hostname} failed:`, error.message);
+    }
+  }
+  // Keep the cached list if every source failed
+  if (!sourcesOk) return;
+  for (const official of OFFICIAL_DOMAINS) domains.delete(official);
+  phishingDomains = domains;
+  await saveJson(DOMAIN_FILE, { updatedAt: Date.now(), domains: [...domains] }).catch(() => {});
+  console.log(`🛡️  Guard: ${domains.size.toLocaleString('id-ID')} scam domains loaded (${sourcesOk}/${DOMAIN_SOURCES.length} sources)`);
+}
+
+// ── Link checks ───────────────────────────────────────────
+
+function levenshtein(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const temp = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = temp;
+    }
+  }
+  return row[b.length];
+}
+
+// "a.b.evil.com" -> ["a.b.evil.com", "b.evil.com", "evil.com"]
+function domainAndParents(host) {
+  const parts = host.split('.');
+  return parts.slice(0, -1).map((_, i) => parts.slice(i).join('.'));
+}
+
+const isOfficial = (host) => domainAndParents(host).some((d) => OFFICIAL_DOMAINS.includes(d));
+
+// Hostnames in a message (full URLs and bare "site.com/path" links)
+function extractHosts(text) {
+  const hosts = new Set();
+  for (const match of text.matchAll(/\b(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?::\d+)?(?=[/\s?#)>\]]|$)/gi)) {
+    hosts.add(match[1].toLowerCase().replace(/^www\./, ''));
+  }
+  return [...hosts];
+}
+
+// Returns { level: 'scam' | 'suspicious', reason } or null
+function checkLinks(text) {
+  let suspicious = null;
+
+  // Markdown link whose visible text is a different site: [discord.gift/abc](https://evil.xyz)
+  for (const [, label, url] of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi)) {
+    const shown = extractHosts(label)[0];
+    const real = extractHosts(url)[0];
+    if (shown && real && shown !== real && !domainAndParents(real).includes(shown)) {
+      return { level: 'scam', reason: `Link menyamar: tertulis ${shown}, tapi mengarah ke ${real}` };
+    }
+  }
+
+  for (const host of extractHosts(text)) {
+    if (domainAndParents(host).some((d) => phishingDomains.has(d))) {
+      return { level: 'scam', reason: `Domain scam yang dikenal: ${host}` };
+    }
+    if (isOfficial(host)) continue;
+
+    const tokens = host.split('.').slice(0, -1).join('-').split('-').filter((t) => t.length >= 5);
+    const scamWords = SCAM_WORDS.test(text);
+    for (const token of tokens) {
+      for (const brand of BRANDS) {
+        // Contains the real brand name ("minecraftku", "discordbotlist"): fan sites are normal,
+        // so only suspicious together with scam bait words
+        if (token.includes(brand)) {
+          if (scamWords) suspicious ??= { level: 'suspicious', reason: `Nama ${brand} di domain tidak resmi: ${host}` };
+          continue;
+        }
+        // Typo-squat of a brand ("discorcl", "steamcommunlty"): clearly a scam
+        const distance = levenshtein(token, brand);
+        if (distance > 0 && distance <= (brand.length >= 9 ? 2 : 1) && Math.abs(token.length - brand.length) <= 1) {
+          return { level: 'scam', reason: `Domain tiruan ${host} (mirip ${brand})` };
+        }
+      }
+    }
+    if (scamWords) suspicious ??= { level: 'suspicious', reason: `Link tidak dikenal + kata seperti hadiah/nitro: ${host}` };
+  }
+  return suspicious;
+}
+
+// ── AI second opinion for gray cases ──────────────────────
+
+const AI_PROMPT = `You review Discord messages in an Indonesian gaming community for scams.
+Scams: fake free Nitro/Steam gifts, phishing login pages, fake giveaways or airdrops, "I accidentally reported you" tricks,
+crypto/NFT bait, malware downloads. Normal: people sharing game news, videos, memes, store pages, or their own projects.
+Decide only from the message. If unsure, answer scam=false.`;
+const AI_SCHEMA = {
+  type: 'object',
+  properties: { scam: { type: 'boolean' }, reason: { type: 'string' } },
+  required: ['scam', 'reason'],
+  additionalProperties: false,
+};
+
+async function askAi(text, context) {
+  const now = Date.now();
+  aiChecks = aiChecks.filter((t) => now - t < MINUTE_MS);
+  if (aiChecks.length >= AI_CHECKS_PER_MINUTE) return null;
+  aiChecks.push(now);
+  try {
+    return await generateJson({
+      system: AI_PROMPT,
+      content: `${context}\n\nMessage:\n${truncate(text, 1500)}`,
+      schema: AI_SCHEMA,
+      maxTokens: 300,
+      effort: 'low',
+    });
+  } catch (error) {
+    logApiError('guard', error);
+    return null;
+  }
+}
+
+// ── Actions ───────────────────────────────────────────────
+
+const defang = (text) => text.replace(/https?:\/\//gi, 'hxxp://').replace(/\./g, '[.]');
+
+async function report(client, { member, user, title, reason, content, actions, showUndo }) {
+  const channel = await client.channels.fetch(MOD_CHANNEL_ID).catch(() => null);
+  if (!channel) return;
+  const target = user ?? member?.user;
+  const embed = new EmbedBuilder()
+    .setColor(0xed4245)
+    .setTitle(`🛡️ ${title}`)
+    .addFields(
+      { name: 'Member', value: target ? `${target} (\`${target.id}\`)\nAkun dibuat ${discordTime(target.createdTimestamp, 'R')}` : '-', inline: true },
+      { name: 'Alasan', value: truncate(reason, 1000), inline: true },
+    );
+  if (content) embed.addFields({ name: 'Isi pesan (link dijinakkan)', value: truncate(defang(content), 1000) || '-' });
+  if (actions?.length) embed.addFields({ name: 'Tindakan', value: actions.join('\n') });
+  embed.setTimestamp();
+
+  const components = showUndo && target ? [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`guard:untimeout:${target.id}`).setLabel('Cabut timeout').setStyle(ButtonStyle.Secondary),
+  )] : [];
+  await channel.send({ embeds: [embed], components, allowedMentions: { parse: [] } }).catch((error) => {
+    console.error('Guard: report failed:', error.message);
+  });
+}
+
+async function punish(message, { title, reason, extraMessageIds = [], timeoutMs }) {
+  const { member, author, client } = message;
+  const actions = [];
+  const me = message.guild.members.me;
+
+  // Delete this message (and the same spam in other channels)
+  const toDelete = [{ channelId: message.channelId, messageId: message.id }, ...extraMessageIds];
+  if (me?.permissions.has(PermissionFlagsBits.ManageMessages)) {
+    let deleted = 0;
+    for (const { channelId, messageId } of toDelete) {
+      const channel = client.channels.cache.get(channelId);
+      if (await channel?.messages.delete(messageId).then(() => true).catch(() => false)) deleted += 1;
+    }
+    actions.push(`🗑️ ${deleted} pesan dihapus`);
+  } else {
+    actions.push('⚠️ Pesan TIDAK dihapus: bot belum punya izin Manage Messages');
+  }
+
+  let timedOut = false;
+  if (member?.moderatable) {
+    timedOut = await member.timeout(timeoutMs, `ChatVM guard: ${reason}`).then(() => true).catch(() => false);
+  }
+  actions.push(timedOut
+    ? `⏳ Timeout ${Math.round(timeoutMs / MINUTE_MS)} menit`
+    : '⚠️ Tidak bisa timeout (izin Timeout Members belum ada, atau role-nya lebih tinggi dari bot)');
+
+  await author.send(
+    `🛡️ Pesanmu di **YoiGan!** dihapus otomatis: ${reason}.\n`
+    + 'Kalau kamu tidak merasa mengirimnya, akunmu mungkin dibajak: segera ganti password Discord, aktifkan 2FA, dan '
+    + 'cabut aplikasi mencurigakan di Settings → Authorized Apps. Kalau ini salah deteksi, hubungi admin ya.',
+  ).catch(() => {});
+
+  console.log(`🛡️  Guard: ${title} — ${author.tag} — ${reason}`);
+  await report(client, { member, title, reason, content: message.content, actions, showUndo: timedOut });
+}
+
+// ── Message checks ────────────────────────────────────────
+
+function isExempt(member) {
+  return !member
+    || member.id === OWNER_ID
+    || member.permissions.has(PermissionFlagsBits.ManageMessages)
+    || member.permissions.has(PermissionFlagsBits.Administrator);
+}
+
+// Remembers recent messages to spot cross-channel spam and floods
+function trackRecent(message) {
+  const now = Date.now();
+  const list = (recentByUser.get(message.author.id) ?? []).filter((m) => now - m.at < DUPLICATE_WINDOW_MS);
+  const key = message.content.toLowerCase().replace(/\s+/g, ' ').trim();
+  list.push({ key, channelId: message.channelId, messageId: message.id, at: now });
+  recentByUser.set(message.author.id, list);
+  return list;
+}
+
+// Returns true if the message was removed (the rest of the pipeline should skip it)
+async function handleGuardMessage(message) {
+  if (message.guildId !== YOIGAN_GUILD_ID || message.author.bot || isExempt(message.member)) return false;
+  const text = [message.content, ...message.embeds.map((e) => e.url ?? '')].join(' ');
+  const recent = trackRecent(message);
+
+  // 1. Known scam links, look-alikes, disguised links
+  const linkCheck = checkLinks(text);
+  if (linkCheck?.level === 'scam') {
+    await punish(message, { title: 'Link scam dihapus', reason: linkCheck.reason, timeoutMs: SCAM_TIMEOUT_MS });
+    return true;
+  }
+
+  // 2. Same message in several channels within a minute (hijacked account)
+  const key = recent.at(-1).key;
+  if (key.length >= 10) {
+    const same = recent.filter((m) => m.key === key);
+    if (new Set(same.map((m) => m.channelId)).size >= DUPLICATE_CHANNELS) {
+      await punish(message, {
+        title: 'Spam lintas channel (akun mungkin dibajak)',
+        reason: `Pesan yang sama dikirim ke ${new Set(same.map((m) => m.channelId)).size} channel dalam 1 menit`,
+        extraMessageIds: same.slice(0, -1).map(({ channelId, messageId }) => ({ channelId, messageId })),
+        timeoutMs: SCAM_TIMEOUT_MS,
+      });
+      recentByUser.delete(message.author.id);
+      return true;
+    }
+  }
+
+  // 3. Mass mentions
+  if (message.mentions.users.size >= MASS_MENTIONS) {
+    await punish(message, { title: 'Mention massal', reason: `Mention ${message.mentions.users.size} orang sekaligus`, timeoutMs: FLOOD_TIMEOUT_MS });
+    return true;
+  }
+
+  // 4. Flood: many messages in a few seconds
+  const burst = recent.filter((m) => Date.now() - m.at < FLOOD_WINDOW_MS);
+  if (burst.length >= FLOOD_MESSAGES) {
+    await punish(message, {
+      title: 'Banjir pesan',
+      reason: `${burst.length} pesan dalam ${FLOOD_WINDOW_MS / 1000} detik`,
+      extraMessageIds: burst.slice(0, -1).map(({ channelId, messageId }) => ({ channelId, messageId })),
+      timeoutMs: FLOOD_TIMEOUT_MS,
+    });
+    recentByUser.delete(message.author.id);
+    return true;
+  }
+
+  // 5. Gray cases → AI decides
+  const hasLink = extractHosts(text).some((host) => !isOfficial(host));
+  const newAccount = Date.now() - message.author.createdTimestamp < NEW_ACCOUNT_MS;
+  if (linkCheck?.level === 'suspicious' || (hasLink && newAccount)) {
+    const context = `Author account age: ${Math.floor((Date.now() - message.author.createdTimestamp) / DAY_MS)} days. `
+      + `Joined the server ${Math.floor((Date.now() - (message.member?.joinedTimestamp ?? Date.now())) / DAY_MS)} days ago. `
+      + `Rule-based hint: ${linkCheck?.reason ?? 'new account posting a link'}.`;
+    const verdict = await askAi(message.content, context);
+    if (verdict?.scam) {
+      await punish(message, { title: 'Scam terdeteksi (dicek AI)', reason: verdict.reason, timeoutMs: SCAM_TIMEOUT_MS });
+      return true;
+    }
+  }
+  return false;
+}
+
+// ── Joins: brand-new accounts and raids ───────────────────
+
+async function handleGuardJoin(member) {
+  if (member.guild.id !== YOIGAN_GUILD_ID || member.user.bot) return;
+  const now = Date.now();
+
+  recentJoins = recentJoins.filter((t) => now - t < RAID_WINDOW_MS);
+  recentJoins.push(now);
+  if (recentJoins.length >= RAID_JOINS && now - lastRaidAlertAt > 10 * MINUTE_MS) {
+    lastRaidAlertAt = now;
+    await report(member.client, {
+      member,
+      title: 'Kemungkinan raid',
+      reason: `${recentJoins.length} akun masuk dalam 1 menit. Pertimbangkan menaikkan verification level sementara (Server Settings → Safety Setup).`,
+    });
+  }
+
+  if (now - member.user.createdTimestamp < DAY_MS) {
+    await report(member.client, {
+      member,
+      title: 'Akun sangat baru bergabung',
+      reason: 'Akun dibuat kurang dari 24 jam lalu. Belum ada tindakan, cuma info. Link dari akun baru akan dicek lebih ketat.',
+    });
+  }
+}
+
+// "Cabut timeout" button in #mod
+async function handleGuardButton(interaction) {
+  const [, action, userId] = interaction.customId.split(':');
+  if (action !== 'untimeout') return;
+  if (!interaction.memberPermissions?.has(PermissionFlagsBits.ModerateMembers)) {
+    await interaction.reply({ content: 'Cuma mod yang bisa mencabut timeout.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const member = await interaction.guild.members.fetch(userId).catch(() => null);
+  const ok = member ? await member.timeout(null, `Dicabut oleh ${interaction.user.tag}`).then(() => true).catch(() => false) : false;
+  await interaction.reply({
+    content: ok ? `✅ Timeout <@${userId}> dicabut oleh ${interaction.user}.` : 'Gagal mencabut timeout (member sudah keluar atau bot tidak punya izin).',
+    allowedMentions: { parse: [] },
+  });
+  if (ok) await interaction.message.edit({ components: [] }).catch(() => {});
+}
+
+function startGuard() {
+  refreshDomains().catch(console.error);
+  setInterval(() => refreshDomains().catch(console.error), REFRESH_MS);
+}
+
+module.exports = {
+  startGuard, handleGuardMessage, handleGuardJoin, handleGuardButton,
+  // exported for testing
+  checkLinks, extractHosts, levenshtein, refreshDomains,
+};

@@ -326,9 +326,32 @@ async function runTebak(interaction) {
 
 // Called for every non-bot message. Returns true if the message was used by a game
 // (so the AI chat should not also reply to it).
+// For games in other modules (sambung kata): one game per channel at a time
+function claimChannel(channelId, game) {
+  if (activeGames.has(channelId)) return false;
+  activeGames.set(channelId, game);
+  return true;
+}
+
+// Frees the channel if `game` still owns it. Returns false if it had already ended.
+function releaseChannel(channelId, game) {
+  if (activeGames.get(channelId) !== game) return false;
+  activeGames.delete(channelId);
+  return true;
+}
+
+function startSambungKata(interaction) {
+  return require('./sambungKata').startSambungKata(interaction, { claimChannel, releaseChannel });
+}
+
 async function handleGameMessage(message, client) {
   const game = activeGames.get(message.channelId);
   if (!game) return false;
+
+  if (game.type === 'sambung') {
+    if (await require('./sambungKata').handleSambungMessage(game, message)) return true;
+    return !isBotMentioned(message, client);
+  }
 
   if (game.type === 'tebak' && isCorrectAnswer(message.content, game.acceptedAnswers)) {
     game.timers.forEach(clearTimeout);
@@ -560,6 +583,8 @@ module.exports = {
   getMinigameStats,
   getYearPoints,
   addPoint,
+  checkAchievements,
+  startSambungKata,
   // exported for testing
   isCorrectAnswer,
   normalizeAnswer,

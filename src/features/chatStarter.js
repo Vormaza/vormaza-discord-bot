@@ -1,0 +1,98 @@
+// Conversation starter: when #general has been quiet for a while (daytime only),
+// the bot asks one light, AI-written question to get people talking again.
+// At most a few per day, and never twice in a row if nobody answered.
+const { loadJson, saveJson } = require('../storage');
+const { generateJson, logApiError } = require('../ai');
+const { WELCOME_CHANNEL_ID } = require('../config');
+const { getWibParts, getWibDateKey, HOUR_MS, MINUTE_MS } = require('../time');
+
+const QUIET_AFTER_MS = 3 * HOUR_MS;
+const MIN_GAP_MS = 4 * HOUR_MS; // between two starters
+const MAX_PER_DAY = 2;
+const ACTIVE_HOURS_WIB = [10, 22]; // only between 10:00 and 22:00
+const TICK_MS = 10 * MINUTE_MS;
+const REMEMBER_QUESTIONS = 40;
+
+const PROMPT = `Kamu ChatVM, bot server Discord komunitas gaming Indonesia YoiGan!. Channel #general lagi sepi.
+Tulis SATU pertanyaan ringan untuk memancing obrolan: seputar game, kebiasaan gaming, anime/film, makanan, atau kehidupan sehari-hari.
+- Bahasa Indonesia santai, maksimal 2 kalimat, boleh 1 emoji.
+- Harus gampang dijawab siapa saja (bukan trivia), tidak sensitif (politik, agama, SARA), tidak cringe.
+- Jangan mirip pertanyaan di daftar "sudah_pernah".`;
+
+const SCHEMA = {
+  type: 'object',
+  properties: { question: { type: 'string' } },
+  required: ['question'],
+  additionalProperties: false,
+};
+
+const state = loadJson('chat-starter.json', { date: null, countToday: 0, lastPostedAt: 0, questions: [] });
+let lastHumanMessageAt = null; // null = unknown (read from the channel on the first tick)
+
+function save() {
+  return saveJson('chat-starter.json', state).catch((error) => console.error('Error saving chat starter:', error.message));
+}
+
+// Called for every human message (index.js)
+function noteMessage(message) {
+  if (message.channelId === WELCOME_CHANNEL_ID && !message.author.bot) lastHumanMessageAt = message.createdTimestamp;
+}
+
+async function checkQuiet(client) {
+  const now = Date.now();
+  const { hour } = getWibParts(now);
+  if (hour < ACTIVE_HOURS_WIB[0] || hour >= ACTIVE_HOURS_WIB[1]) return;
+
+  const today = getWibDateKey(now);
+  if (state.date !== today) {
+    state.date = today;
+    state.countToday = 0;
+  }
+  if (state.countToday >= MAX_PER_DAY || now - state.lastPostedAt < MIN_GAP_MS) return;
+
+  const channel = await client.channels.fetch(WELCOME_CHANNEL_ID).catch(() => null);
+  if (!channel) return;
+
+  if (lastHumanMessageAt === null) {
+    const recent = await channel.messages.fetch({ limit: 20 }).catch(() => null);
+    const lastHuman = recent && [...recent.values()].find((m) => !m.author.bot);
+    lastHumanMessageAt = lastHuman?.createdTimestamp ?? 0;
+  }
+  if (now - lastHumanMessageAt < QUIET_AFTER_MS) return;
+  // Nobody answered the previous starter yet: don't keep talking to an empty room
+  if (state.lastPostedAt > lastHumanMessageAt) return;
+
+  let question;
+  try {
+    ({ question } = await generateJson({
+      system: PROMPT,
+      content: JSON.stringify({ jam_wib: hour, sudah_pernah: state.questions.slice(-REMEMBER_QUESTIONS) }),
+      schema: SCHEMA,
+      maxTokens: 300,
+      effort: 'low',
+    }));
+  } catch (error) {
+    logApiError('chat starter', error);
+    return;
+  }
+  question = question?.trim().slice(0, 300);
+  if (!question) return;
+
+  try {
+    await channel.send({ content: `💬 ${question}`, allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error('Error posting chat starter:', error.message);
+    return;
+  }
+  state.countToday += 1;
+  state.lastPostedAt = now;
+  state.questions = [...state.questions, question].slice(-REMEMBER_QUESTIONS);
+  await save();
+  console.log(`💬 Chat starter posted: ${question}`);
+}
+
+function startChatStarter(client) {
+  setInterval(() => checkQuiet(client).catch(console.error), TICK_MS);
+}
+
+module.exports = { startChatStarter, noteMessage, checkQuiet };

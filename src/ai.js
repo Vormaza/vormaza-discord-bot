@@ -61,6 +61,43 @@ async function generateJson({ system, content, schema, maxTokens = 2048, effort 
   return JSON.parse(extractText(response));
 }
 
+// Text reply where Claude may call tools first (e.g. look up a game price), up to `maxRounds` times.
+// runTool(name, input) returns a string (or throws; the error text is passed back to Claude).
+async function generateWithTools({
+  system, content, tools, runTool, onToolUse, maxTokens = 1024, effort = 'low', cacheSystem = false, maxRounds = 3,
+}) {
+  const messages = [{ role: 'user', content }];
+  const systemBlocks = cacheSystem ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
+
+  for (let round = 0; ; round++) {
+    const response = await anthropic.messages.create({
+      model: AI_MODEL,
+      max_tokens: maxTokens,
+      system: systemBlocks,
+      output_config: { effort },
+      tools,
+      // Last round: answer with what it has instead of calling more tools
+      ...(round >= maxRounds && { tool_choice: { type: 'none' } }),
+      messages,
+    });
+
+    if (response.stop_reason === 'refusal') throw new AIRefusalError();
+    if (response.stop_reason !== 'tool_use') return extractText(response);
+
+    messages.push({ role: 'assistant', content: response.content });
+    const calls = response.content.filter((block) => block.type === 'tool_use');
+    onToolUse?.(calls.map((call) => call.name));
+    const results = await Promise.all(calls.map(async (call) => {
+      try {
+        return { type: 'tool_result', tool_use_id: call.id, content: String(await runTool(call.name, call.input ?? {})) };
+      } catch (error) {
+        return { type: 'tool_result', tool_use_id: call.id, content: `Error: ${error.message}`, is_error: true };
+      }
+    }));
+    messages.push({ role: 'user', content: results });
+  }
+}
+
 // Problems the owner should hear about (DM), not just the log
 function alertOwner(key, text) {
   require('./features/maintenance').reportProblem(key, text);
@@ -85,4 +122,4 @@ function logApiError(context, error) {
   }
 }
 
-module.exports = { generateText, generateJson, logApiError, AIRefusalError };
+module.exports = { generateText, generateJson, generateWithTools, logApiError, AIRefusalError };

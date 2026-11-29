@@ -1,0 +1,191 @@
+// Tools the AI chat can call to answer with live data instead of guessing
+// ("berapa harga Elden Ring?", "ada game gratis?", "aku peringkat berapa?").
+// Every tool returns plain text/JSON for Claude. Results use names, never pings.
+const { getDisplayName } = require('../utils');
+const { getWibParts, getWibDateKey, WIB_OFFSET_MS } = require('../time');
+
+const TOOLS = [
+  {
+    name: 'game_price',
+    description: 'Look up the current price of a PC game: Steam Indonesia price in Rupiah plus the cheapest other stores in USD and the all-time low. Use for any question about how much a game costs or whether it is on sale.',
+    input_schema: {
+      type: 'object',
+      properties: { title: { type: 'string', description: 'Game title, e.g. "Elden Ring"' } },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'free_games',
+    description: 'List games that are currently free to keep on Epic Games Store, Steam, and GOG, with when each offer ends.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'upcoming_holidays',
+    description: 'Upcoming Indonesian national holidays and observances with their dates and days remaining.',
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'member_stats',
+    description: "A YoiGan member's stats: join date, birthday, all-time messages and voice hours, this week's Member of the Week rank, awards won, minigame points, check-in streaks, and badges. Leave member empty for the person asking.",
+    input_schema: {
+      type: 'object',
+      properties: { member: { type: 'string', description: 'Display name or username of another member (optional)' } },
+    },
+  },
+  {
+    name: 'weekly_leaderboard',
+    description: "This week's Member of the Week standings (top 10 by chat + voice activity) and how the score works.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'who_is_playing',
+    description: 'Which games YoiGan members are playing right now (from Discord status). Optionally filter by game name.',
+    input_schema: {
+      type: 'object',
+      properties: { game: { type: 'string', description: 'Game name to filter by (optional)' } },
+    },
+  },
+];
+
+const formatDate = (timestamp) => new Date(timestamp).toLocaleDateString('id-ID', {
+  timeZone: 'Asia/Jakarta', day: 'numeric', month: 'long', year: 'numeric',
+});
+
+// Plain-text version of a price embed for the AI
+function embedToText(embed) {
+  const data = embed.data ?? embed;
+  const fields = (data.fields ?? []).map((f) => `${f.name}: ${f.value}`);
+  return [data.title, ...fields].filter(Boolean).join('\n')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // drop link URLs
+    .replace(/<t:(\d+):\w>/g, (_, s) => formatDate(Number(s) * 1000));
+}
+
+async function gamePrice({ title }) {
+  const { findGameEmbed, correctTitle } = require('./prices');
+  const query = String(title ?? '').trim().slice(0, 100);
+  if (!query) return 'No title given.';
+  let found = await findGameEmbed(query);
+  if (!found?.relevant) {
+    const corrected = await correctTitle(query);
+    const retry = corrected ? await findGameEmbed(corrected) : null;
+    if (retry && (retry.relevant || !found)) found = retry;
+  }
+  return found ? embedToText(found.embed) : `No store found a game called "${query}".`;
+}
+
+async function freeGames() {
+  const { fetchFreeGames, cleanTitle } = require('./freeGames');
+  const games = await fetchFreeGames();
+  if (!games.length) return 'No free-to-keep games on Epic, Steam, or GOG right now.';
+  return games.map((g) => {
+    const end = Date.parse(`${String(g.end_date).replace(' ', 'T')}Z`);
+    return `${cleanTitle(g.title)} — ${g.platforms}, normally ${g.worth}, ${Number.isNaN(end) ? 'no end date' : `ends ${formatDate(end)}`}`;
+  }).join('\n');
+}
+
+async function upcomingHolidays() {
+  const { getHolidays, daysUntil } = require('./holidays');
+  const holidays = (await getHolidays()).filter((h) => daysUntil(h.dateKey) >= 0).slice(0, 8);
+  if (!holidays.length) return 'No upcoming holidays found.';
+  return `Today is ${formatDate(Date.now())}.\n${holidays.map((h) => (
+    `${formatDate(Date.parse(`${h.dateKey}T00:00:00+07:00`))}: ${h.name}${h.tentative ? ' (date may change)' : ''} — in ${daysUntil(h.dateKey)} days`
+  )).join('\n')}`;
+}
+
+// Finds a member by display name / username (exact first, then partial)
+function findMember(guild, name) {
+  const query = name.toLowerCase().replace(/^@/, '').trim();
+  const members = [...guild.members.cache.values()].filter((m) => !m.user.bot);
+  const names = (m) => [m.displayName, m.user.username, m.user.globalName].filter(Boolean).map((n) => n.toLowerCase());
+  return members.find((m) => names(m).includes(query))
+    ?? members.find((m) => names(m).some((n) => n.includes(query)))
+    ?? null;
+}
+
+function memberStats({ member: name }, { guild, member: asker }) {
+  const member = name ? findMember(guild, String(name)) : asker;
+  if (!member) return `No member named "${name}" found in YoiGan.`;
+
+  const activity = require('./activity');
+  const userId = member.id;
+  const allTime = activity.getAllTimeStats(userId);
+  const week = activity.getMotwStats(userId);
+  const games = require('./games').getMinigameStats(userId);
+  const streaks = require('./streaks').getStreakStats(userId);
+  const badges = require('./achievements').getEarnedBadges(userId)
+    .map(({ achievement, tier }) => `${achievement.name} (${['Perunggu', 'Perak', 'Emas'][tier]})`);
+  const birthday = require('./celebrations').getBirthdayText(userId);
+
+  return JSON.stringify({
+    name: getDisplayName(member, member.user),
+    isPersonAsking: member.id === asker?.id,
+    joinedYoiGan: member.joinedTimestamp ? formatDate(member.joinedTimestamp) : null,
+    birthday: birthday ?? 'not set (/ultah set)',
+    allTimeMessages: allTime.messages,
+    allTimeVoiceHours: Math.floor(allTime.voiceMinutes / 60),
+    thisWeek: week.weekRank ? { rank: week.weekRank, of: week.weekRankedCount, score: week.weekScore } : 'not ranked yet this week',
+    memberOfTheWeekWins: week.wins,
+    memberOfTheMonthWins: activity.getMotmWins(userId),
+    minigamePoints: { thisMonth: games.monthPoints, allTime: games.allTimePoints, monthlyChampionships: games.championships },
+    dailyStreak: streaks.dailyCurrent,
+    weeklyStreak: streaks.weeklyCurrent,
+    badges,
+    note: 'Activity is counted since 28 Nov 2026.',
+  });
+}
+
+function weeklyLeaderboard(_input, { guild }) {
+  const activity = require('./activity');
+  const ranking = activity.getRanking(activity.getWeekKey()).slice(0, 10);
+  const lines = ranking.map((entry, i) => {
+    const member = guild.members.cache.get(entry.id);
+    const name = member ? getDisplayName(member, member.user) : entry.name;
+    return `${i + 1}. ${name} — ${entry.score} points (${entry.messages} messages, ${Math.round(entry.voiceMinutes / 60)} h voice)`;
+  });
+  const weekday = new Date(Date.now() + WIB_OFFSET_MS).getUTCDay();
+  return [
+    lines.length ? lines.join('\n') : 'Nobody has points yet this week.',
+    'Score: 1 point per message (max 1 per minute) + 1 point per 5 minutes in voice with others. The winner is announced Monday 00:00 WIB in #general.',
+    `Today is ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekday]} (${getWibDateKey()}, ${String(getWibParts().hour).padStart(2, '0')}:00 WIB).`,
+  ].join('\n');
+}
+
+function whoIsPlaying({ game }, { guild }) {
+  const { collectPlayers } = require('./nowPlaying');
+  if (!guild.presences?.cache.size) return 'Presence data is not available right now.';
+  let entries = [...collectPlayers(guild).entries()];
+  if (game) entries = entries.filter(([name]) => name.toLowerCase().includes(String(game).toLowerCase()));
+  if (!entries.length) return game ? `Nobody is playing "${game}" right now.` : 'Nobody is playing a game right now.';
+  return entries
+    .sort((a, b) => b[1].length - a[1].length)
+    .slice(0, 10)
+    .map(([name, players]) => {
+      const names = players.slice(0, 8).map((p) => {
+        const member = guild.members.cache.get(p.userId);
+        return member ? getDisplayName(member, member.user) : 'someone';
+      });
+      return `${name}: ${players.length} playing (${names.join(', ')}${players.length > 8 ? ', …' : ''})`;
+    })
+    .join('\n');
+}
+
+const HANDLERS = {
+  game_price: gamePrice,
+  free_games: freeGames,
+  upcoming_holidays: upcomingHolidays,
+  member_stats: memberStats,
+  weekly_leaderboard: weeklyLeaderboard,
+  who_is_playing: whoIsPlaying,
+};
+
+// runTool for a chat message in YoiGan
+function createToolRunner(message) {
+  return async (name, input) => {
+    const handler = HANDLERS[name];
+    if (!handler) throw new Error(`Unknown tool ${name}`);
+    console.log(`🛠️  Chat tool: ${name} ${JSON.stringify(input).slice(0, 100)}`);
+    return handler(input, { guild: message.guild, member: message.member });
+  };
+}
+
+module.exports = { TOOLS, createToolRunner, embedToText, findMember };

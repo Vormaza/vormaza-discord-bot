@@ -21,6 +21,8 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 ## ✨ Features
 
 ### 💬 AI chat
+- **Live answers**: while chatting, ChatVM looks things up on its own (game prices, free games, holidays, member stats, the weekly leaderboard, who's playing what) instead of guessing.
+- **Conversation starters**: when #general has been quiet for a few hours (10:00–22:00 WIB), ChatVM asks one light question to get people talking (at most twice a day).
 - **Mention or reply** to the bot to chat. Replies are casual, match the user's language (Indonesian/English), and have a YoiGan flavor ("gan" 🙂).
 - **Remembers the recent conversation** in the channel, so replies stay on topic.
 - **Understands images** that are sent or replied to.
@@ -28,6 +30,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - Honest about being an AI bot, and can never ping `@everyone` or roles.
 
 ### 🎮 Minigames (in #minigames)
+- **`/sambungkata`**: Indonesian word chain. Each word starts with the last syllable of the previous one (*makan → kantor → toko*). Words are checked against a list of Indonesian root words; a word nobody can continue wins instantly.
 - **`/tebak`**: a guessing game. Type the answer in chat, with a hint after 30 seconds.
 - **`/trivia`**: multiple-choice questions with A–D buttons.
 - **`/tebaklagu`**: guess the song. The bot plays a 15-second clip in voice and players type the title, with genres like Indonesian pop, international, K-Pop, anime, and 2000s nostalgia.
@@ -69,8 +72,18 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Right-click a message → Apps → Terjemahkan / Jelaskan pesan ini**: Indonesian ↔ English translation, and an explanation of slang, terms, or images (only visible to you).
 - **`/harga`**: the cheapest current price of a PC game, from Steam Indonesia (Rupiah) and other stores.
 - **`/lagimain`**: who's playing what right now, to find people to play with.
+- **`/mabar`**: find people to play with. A card with **Ikut** (join) / **Keluar** (leave) / **Tutup** (close) buttons pings everyone when the group is full and again at the start time.
+- **`/wishlist`**: save Steam games and get a DM when the Steam Indonesia price drops (any discount, or below your own target price).
+- **Free games**: games that are free to keep on Epic, Steam, and GOG are announced in #general automatically.
+- **`/confess`**: anonymous confessions posted to #confessions (no links or pings). Admins can look up the sender of a rule-breaking confession.
 - **`/ingatkan`**: personal reminders (`30m`, `2j`, `20:00`, …).
 - **`/help`** and **`/ping`**.
+
+### 🛡️ Server guard
+- **Scam links**: every link is checked against public phishing domain lists ([FishFish](https://fishfish.gg) and community lists, refreshed every 12 hours), look-alike domains (`discorcl.gift`, `steamcommunlty.com`), and links whose text pretends to be another site.
+- **Hijacked accounts and spam**: the same message in 3+ channels within a minute, mass mentions, and message floods.
+- **Gray cases** (an unknown link with "free nitro"-style bait, or a brand-new account posting links) get a second opinion from Claude.
+- The message is deleted, the sender is timed out and told how to secure their account, and #mod gets a report with an **undo** button. Admins and mods are never touched. Brand-new accounts and join raids are reported to #mod too.
 
 ### 🛡️ For the owner
 - **Monthly report**: on the 1st of every month, the owner gets a DM with last month's numbers (members joined/left, messages, voice hours, busiest and quietest channels, busiest hour, top members, pending suggestions) plus an AI analysis with suggestions. **`/laporan`** *(admin)* shows the month so far.
@@ -98,6 +111,10 @@ Command names are in Indonesian, since that's the server's main language.
 | `/weekly` | Weekly check-in, streak, and your week so far |
 | `/wrapped [member] [tahun]` | Year in review (YoiGan Wrapped) |
 | `/laporan` | Server report for the month so far *(admin)* |
+| `/wishlist tambah \| daftar \| hapus` | Steam price-drop alerts: add, list, remove |
+| `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |
+| `/sambungkata` | Word chain minigame |
+| `/confess kirim \| cek` | Anonymous confession, look up a sender *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |
@@ -118,6 +135,9 @@ Command names are in Indonesian, since that's the server's main language.
 - **[Claude Haiku 5.5](https://www.anthropic.com/claude)** via the **[Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)**: every AI feature (chat, images, quiz questions, summaries, translation)
 - **[@discordjs/voice](https://github.com/discordjs/discord.js/tree/main/packages/voice)**, **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** & **[FFmpeg](https://ffmpeg.org)**: music playback
 - **[@napi-rs/canvas](https://github.com/Brooooooklyn/canvas)** with the **[Poppins](https://fonts.google.com/specimen/Poppins)** font (SIL Open Font License): the profile card image
+- **[GamerPower](https://www.gamerpower.com)**: free game giveaways
+- **[FishFish](https://fishfish.gg)** and community phishing lists: scam domain data
+- **[Sastrawi](https://github.com/sastrawi/sastrawi)** word list (MIT): Indonesian root words for `/sambungkata`
 - **[Steam Store](https://store.steampowered.com) & [CheapShark](https://www.cheapshark.com)**: game price data
 - **Google's public Indonesian holiday calendar**: holiday dates
 - Simple JSON files in a `data/` folder for storage, no database server needed
@@ -188,6 +208,7 @@ The restore script keeps a `.before-restore` copy of every file it replaces.
 │   ├── time.js           # WIB (Jakarta time) helpers
 │   └── features/         # One file per feature (chat, games, activity, ...)
 ├── assets/fonts/         # Poppins font for the profile card (OFL)
+├── assets/wordlists/     # Indonesian root words for /sambungkata (Sastrawi, MIT)
 ├── scripts/              # restore-backup.js
 └── deploy/               # Server scripts & service
 ```

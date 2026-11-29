@@ -30,6 +30,11 @@ const { handleSongQuizMessage } = require('./src/features/songQuiz');
 const { startMaintenance, markCleanShutdown, reportProblem } = require('./src/features/maintenance');
 const { startMonthlyReport } = require('./src/features/monthlyReport');
 const { startWrapped } = require('./src/features/wrapped');
+const { startFreeGames } = require('./src/features/freeGames');
+const { startWishlist } = require('./src/features/wishlist');
+const { startMabar } = require('./src/features/mabar');
+const { startChatStarter, noteMessage } = require('./src/features/chatStarter');
+const { startGuard, handleGuardMessage, handleGuardJoin } = require('./src/features/guard');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
 // Asking for it while it's off makes login fail, so only request it when it's enabled.
@@ -98,6 +103,11 @@ async function main() {
     await startMaintenance(client);
     startMonthlyReport(client);
     startWrapped(client);
+    startFreeGames(client);
+    startWishlist(client);
+    startMabar(client);
+    startChatStarter(client);
+    startGuard();
   });
 
   client.on(Events.MessageCreate, async (message) => {
@@ -105,7 +115,10 @@ async function main() {
       // DISBOARD is a bot, so check bumps before ignoring bots
       if (handleBumpMessage(message)) return;
       if (message.author.bot) return;
+      // Scam links and spam are removed before anything else sees them
+      if (await handleGuardMessage(message)) return;
 
+      noteMessage(message);
       trackMessage(message);
       await handleAfkMessage(message);
       if (await handleSongQuizMessage(message, client)) return;
@@ -118,7 +131,10 @@ async function main() {
   });
 
   client.on(Events.InteractionCreate, handleInteraction);
-  client.on(Events.GuildMemberAdd, handleMemberJoin);
+  client.on(Events.GuildMemberAdd, (member) => {
+    handleGuardJoin(member).catch((error) => console.error('Guard join check failed:', error.message));
+    return handleMemberJoin(member);
+  });
   client.on(Events.GuildMemberRemove, handleMemberLeave);
   client.on(Events.VoiceStateUpdate, handleVoiceStateUpdate);
 

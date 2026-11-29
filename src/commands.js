@@ -31,6 +31,10 @@ const songQuiz = require('./features/songQuiz');
 const { handleDaily, handleWeekly } = require('./features/streaks');
 const { handleWrapped } = require('./features/wrapped');
 const { handleLaporan } = require('./features/monthlyReport');
+const { handleWishlist } = require('./features/wishlist');
+const { handleMabar, handleMabarButton } = require('./features/mabar');
+const { handleConfess } = require('./features/confessions');
+const { handleGuardButton } = require('./features/guard');
 const { MINIGAMES_CHANNEL_ID, BUMP_CHANNEL_ID, WELCOME_CHANNEL_ID } = require('./config');
 
 const categoryOption = (option) => option
@@ -106,6 +110,77 @@ const COMMAND_DEFINITIONS = [
     .setName('laporan')
     .setDescription('Laporan server bulan ini (khusus admin)')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+  new SlashCommandBuilder()
+    .setName('wishlist')
+    .setDescription('Pantau harga game Steam, dapat DM saat diskon')
+    .addSubcommand((sub) => sub
+      .setName('tambah')
+      .setDescription('Tambah game ke wishlist')
+      .addStringOption((option) => option
+        .setName('game')
+        .setDescription('Judul game, contoh: Elden Ring')
+        .setMaxLength(100)
+        .setRequired(true))
+      .addIntegerOption((option) => option
+        .setName('target')
+        .setDescription('Kabari kalau harganya turun ke angka ini (Rupiah). Kosongkan = kabari tiap diskon')
+        .setMinValue(1000)
+        .setMaxValue(50000000)))
+    .addSubcommand((sub) => sub
+      .setName('daftar')
+      .setDescription('Lihat wishlist dan harga sekarang'))
+    .addSubcommand((sub) => sub
+      .setName('hapus')
+      .setDescription('Hapus game dari wishlist')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor game (lihat di /wishlist daftar)')
+        .setMinValue(1)
+        .setRequired(true))),
+  new SlashCommandBuilder()
+    .setName('mabar')
+    .setDescription('Cari teman main bareng')
+    .addStringOption((option) => option
+      .setName('game')
+      .setDescription('Game yang mau dimainkan')
+      .setMaxLength(80)
+      .setRequired(true))
+    .addIntegerOption((option) => option
+      .setName('jumlah')
+      .setDescription('Total pemain termasuk kamu (2-20)')
+      .setMinValue(2)
+      .setMaxValue(20)
+      .setRequired(true))
+    .addStringOption((option) => option
+      .setName('waktu')
+      .setDescription('Kapan mulai, contoh: 20:00, 30m, 2j, sekarang')
+      .setMaxLength(20))
+    .addStringOption((option) => option
+      .setName('catatan')
+      .setDescription('Catatan, contoh: rank gold ke atas, pakai mic')
+      .setMaxLength(300)),
+  new SlashCommandBuilder()
+    .setName('sambungkata')
+    .setDescription('Main sambung kata di #minigames'),
+  new SlashCommandBuilder()
+    .setName('confess')
+    .setDescription('Confession anonim')
+    .addSubcommand((sub) => sub
+      .setName('kirim')
+      .setDescription('Kirim confession tanpa nama ke #confessions')
+      .addStringOption((option) => option
+        .setName('isi')
+        .setDescription('Isi confession (tanpa link dan mention)')
+        .setMaxLength(1500)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('cek')
+      .setDescription('Admin: lihat pengirim confession yang melanggar aturan')
+      .addIntegerOption((option) => option
+        .setName('nomor')
+        .setDescription('Nomor confession')
+        .setMinValue(1)
+        .setRequired(true))),
   new SlashCommandBuilder()
     .setName('halloffame')
     .setDescription('Daftar pemenang Member of the Week'),
@@ -425,12 +500,12 @@ async function handleHelp(interaction) {
         value: '`/daily` check-in harian (plus ramalan iseng) dan `/weekly` check-in mingguan. Jangan bolong biar streak-nya jalan dan dapat lencana. `/wrapped` rekap setahunmu di YoiGan; rekap server keluar tiap 31 Desember.',
       },
       {
-        name: '💡 /saran & 🚩 Laporkan ke mod',
-        value: '`/saran kirim` saranmu diposting di #feedback untuk di-vote. Klik kanan pesan → Apps → **Laporkan ke mod** untuk melapor diam-diam.',
+        name: '💡 /saran, 🤫 /confess & 🚩 Laporkan ke mod',
+        value: '`/saran kirim` saranmu diposting di #feedback untuk di-vote. `/confess kirim` confession anonim ke #confessions. Klik kanan pesan → Apps → **Laporkan ke mod** untuk melapor diam-diam.',
       },
       {
-        name: '💸 /harga [game] & 🎮 /lagimain [game]',
-        value: '`/harga` cek harga game PC termurah (Steam Indonesia + toko lain). `/lagimain` lihat siapa yang lagi main game apa, buat cari teman mabar.',
+        name: '💸 /harga, ⭐ /wishlist, 🎮 /mabar & /lagimain',
+        value: '`/harga` cek harga game PC (Steam Indonesia + toko lain). `/wishlist` dapat DM saat game incaranmu diskon. `/mabar` cari teman main bareng. `/lagimain` siapa yang lagi main apa. Game gratis Epic/Steam/GOG otomatis diumumkan di #general.',
       },
       {
         name: '🎵 /musik',
@@ -446,7 +521,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎮 Minigame',
-        value: `Di <#${MINIGAMES_CHANNEL_ID}>:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
+        value: `Di <#${MINIGAMES_CHANNEL_ID}>:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
       },
       {
         name: '🌐 Klik kanan pesan → Apps',
@@ -521,6 +596,10 @@ const COMMAND_HANDLERS = {
   weekly: handleWeekly,
   wrapped: handleWrapped,
   laporan: handleLaporan,
+  wishlist: handleWishlist,
+  mabar: handleMabar,
+  sambungkata: games.startSambungKata,
+  confess: handleConfess,
 };
 
 async function registerCommands(client) {
@@ -540,6 +619,14 @@ async function handleInteraction(interaction) {
     }
     if (interaction.isButton() && interaction.customId.startsWith('giveaway:')) {
       await handleGiveawayButton(interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('mabar:')) {
+      await handleMabarButton(interaction);
+      return;
+    }
+    if (interaction.isButton() && interaction.customId.startsWith('guard:')) {
+      await handleGuardButton(interaction);
       return;
     }
     if (interaction.isMessageContextMenuCommand()) {

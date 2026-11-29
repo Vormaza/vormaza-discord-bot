@@ -232,4 +232,4 @@ async function handleHarga(interaction) {
   }
 }
 
-module.exports = { handleHarga, findGameEmbed, correctTitle };
+module.exports = { handleHarga, findGameEmbed, correctTitle, searchSteam, isRelevant, rupiah };

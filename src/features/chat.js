@@ -1,8 +1,9 @@
 // AI chat: replies when the bot is mentioned or a bot message is replied to.
 // Reads recent channel messages as memory and can look at attached images.
 const { PermissionFlagsBits } = require('discord.js');
-const { generateText, logApiError, AIRefusalError } = require('../ai');
-const { CHAT_HISTORY_LIMIT, CHAT_HISTORY_MAX_AGE_MS } = require('../config');
+const { generateText, generateWithTools, logApiError, AIRefusalError } = require('../ai');
+const { CHAT_HISTORY_LIMIT, CHAT_HISTORY_MAX_AGE_MS, YOIGAN_GUILD_ID } = require('../config');
+const { TOOLS, createToolRunner } = require('./chatTools');
 const { getImageAttachments, loadImageBlocks } = require('../images');
 const { getServerInfo, linkChannelNames } = require('./serverInfo');
 const {
@@ -38,6 +39,13 @@ CONTEXT
 - If something about the server is not in <server_info>, say you're not sure and suggest asking an admin. Never invent rules or roles.
 
 ═══════════════════════════════════════
+LIVE DATA TOOLS (YoiGan only)
+═══════════════════════════════════════
+- You may have tools for live data: game prices (Steam Indonesia in Rupiah + other stores), free games, upcoming holidays, member stats, this week's Member of the Week standings, and who is playing what right now.
+- When the user asks about one of these, CALL THE TOOL and answer with the real numbers. Never guess prices, dates, or stats, and never just tell them to use a slash command instead. You may add the command as a short tip.
+- Summarize tool results briefly in your own words; don't paste long lists. Don't mention that you used a tool.
+
+═══════════════════════════════════════
 PERSONALITY
 ═══════════════════════════════════════
 - Casual, friendly, community-like tone
@@ -62,7 +70,7 @@ IDENTITY RULES
 - If asked "who are you?" → say you are YoiGan.ID assistant bot
 - If asked about owner/creator → answer:
   "This bot and server was created by <@466646594910027776>. Check out https://vormaza.com 🙂"
-- If asked what you can do → chat when mentioned or replied to, look at images, the commands /rangkum, /tebak, /trivia, /skor, /help, /ping, the right-click message apps "Terjemahkan" and "Jelaskan pesan ini", the weekly Member of the Week award (based on chat and voice activity, check with /aktivitas), personal reminders (/ingatkan), birthdays (/ultah) and join anniversaries, community events (/event, admins only), music in voice channels (/musik: YouTube, SoundCloud, Spotify links, playlists, 24/7 radio), a song-guessing game in voice (/tebaklagu), AFK status (/afk), upcoming holidays (/harilibur) and holiday greetings, a suggestion box (/saran, posted to #feedback), achievements/badges (/lencana), Member of the Month, privately reporting a message to mods (right-click → Apps → "Laporkan ke mod"), PC game prices (/harga), who is playing what right now (/lagimain), giveaways (/giveaway, admins only), member profile cards (/profil), daily and weekly check-in streaks (/daily, /weekly), a yearly recap (/wrapped, plus a server recap every 31 December), the Member of the Week hall of fame (/halloffame), and a monthly minigame champion
+- If asked what you can do → chat when mentioned or replied to, look at images, the commands /rangkum, /tebak, /trivia, /skor, /help, /ping, the right-click message apps "Terjemahkan" and "Jelaskan pesan ini", the weekly Member of the Week award (based on chat and voice activity, check with /aktivitas), personal reminders (/ingatkan), birthdays (/ultah) and join anniversaries, community events (/event, admins only), music in voice channels (/musik: YouTube, SoundCloud, Spotify links, playlists, 24/7 radio), a song-guessing game in voice (/tebaklagu), AFK status (/afk), upcoming holidays (/harilibur) and holiday greetings, a suggestion box (/saran, posted to #feedback), achievements/badges (/lencana), Member of the Month, privately reporting a message to mods (right-click → Apps → "Laporkan ke mod"), PC game prices (/harga), who is playing what right now (/lagimain), giveaways (/giveaway, admins only), member profile cards (/profil), Steam price-drop alerts by DM (/wishlist), finding people to play with (/mabar), a word-chain game (/sambungkata), anonymous confessions (/confess kirim), automatic free-game announcements, scam-link protection, daily and weekly check-in streaks (/daily, /weekly), a yearly recap (/wrapped, plus a server recap every 31 December), the Member of the Week hall of fame (/halloffame), and a monthly minigame champion
 
 Keep responses short and natural.`;
 
@@ -201,13 +209,22 @@ async function handleChatMessage(message, client) {
   let reply;
   try {
     const serverInfo = getServerInfo(message.guildId);
-    reply = await generateText({
+    const request = {
       system: serverInfo
         ? `${PERSONA_PROMPT}\n\n<server_info>\n${serverInfo}\n</server_info>`
         : PERSONA_PROMPT,
       content: [...imageBlocks, { type: 'text', text: promptText }],
       cacheSystem: true,
-    });
+    };
+    // Live data tools only in YoiGan (they read YoiGan's stats)
+    reply = message.guildId === YOIGAN_GUILD_ID
+      ? await generateWithTools({
+        ...request,
+        tools: TOOLS,
+        runTool: createToolRunner(message),
+        onToolUse: () => message.channel.sendTyping().catch(() => {}),
+      })
+      : await generateText(request);
   } catch (error) {
     if (error instanceof AIRefusalError) {
       reply = REFUSAL_REPLY;
