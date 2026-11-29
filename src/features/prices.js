@@ -1,7 +1,8 @@
 // /harga: cheapest current price for a PC game.
 // Steam Indonesia price (Rupiah) from the Steam store, other stores (USD) from CheapShark.
-// No AI involved, so it doesn't use Claude credits.
+// If nothing matches (usually a typo), Claude corrects the title once and the search is retried.
 const { EmbedBuilder } = require('discord.js');
+const { generateJson, logApiError } = require('../ai');
 
 const CHEAPSHARK_API = 'https://www.cheapshark.com/api/1.0';
 const STEAM_API = 'https://store.steampowered.com/api/appdetails';
@@ -32,7 +33,7 @@ async function getStoreNames() {
   return storeNames;
 }
 
-// Steam price for Indonesia, e.g. { text: "Rp 599 000", discount: 0 } or { free: true }
+// Steam price for Indonesia, e.g. { text: "Rp 599.000", discount: 0 } or { free: true }
 async function getSteamIndonesiaPrice(steamAppId) {
   try {
     const result = await fetchJson(`${STEAM_API}?appids=${steamAppId}&cc=id&filters=price_overview`);
@@ -40,94 +41,65 @@ async function getSteamIndonesiaPrice(steamAppId) {
     if (!entry?.success) return null;
     const price = entry.data?.price_overview;
     if (!price) return { free: true };
-    return { text: price.final_formatted, discount: price.discount_percent };
+    return { text: rupiah(price.final), discount: price.discount_percent };
   } catch {
     return null;
   }
 }
 
+// "Grand Theft Auto V" -> "grandtheftautov"
+const squash = (text) => text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+
+// A title is a real match if it contains every word the user typed
+// (stops "gta5" from matching "The Bogtavern")
+function isRelevant(title, query) {
+  const words = query.toLowerCase().split(/\s+/).map(squash).filter(Boolean);
+  const target = squash(title);
+  return words.length > 0 && words.every((w) => target.includes(w));
+}
+
 const usd = (value) => `$${Number(value).toFixed(2)}`;
 const rupiah = (cents) => `Rp ${(cents / 100).toLocaleString('id-ID')}`;
 
-// Fallback for games CheapShark doesn't list (free-to-play, Steam-only): search the Steam store
-async function replyFromSteamSearch(interaction, query) {
-  let items = [];
+function formatSteamSearchPrice(price) {
+  if (!price) return 'Gratis';
+  let text = `**${rupiah(price.final)}**`;
+  if (price.final < price.initial) {
+    const discount = Math.round((1 - price.final / price.initial) * 100);
+    text += ` (diskon ${discount}%, normal ${rupiah(price.initial)})`;
+  }
+  return text;
+}
+
+// Steam store search, sorted by popularity (so "cyberpunk" finds Cyberpunk 2077 first)
+async function searchSteam(query) {
   try {
     const result = await fetchJson(
       `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(query)}&cc=id&l=english`,
     );
-    items = (result.items ?? []).filter((item) => item.type === 'app');
+    return (result.items ?? []).filter((item) => item.type === 'app');
   } catch (error) {
     console.error('Steam search failed:', error.message);
+    return [];
   }
-
-  if (!items.length) {
-    await interaction.editReply(`Game **${query}** tidak ditemukan. Coba tulis judulnya dalam bahasa Inggris atau lebih lengkap.`);
-    return;
-  }
-
-  const [game, ...others] = items;
-  let price = 'Gratis';
-  if (game.price) {
-    price = `**${rupiah(game.price.final)}**`;
-    if (game.price.final < game.price.initial) {
-      const discount = Math.round((1 - game.price.final / game.price.initial) * 100);
-      price += ` (diskon ${discount}%, normal ${rupiah(game.price.initial)})`;
-    }
-  }
-
-  const embed = new EmbedBuilder()
-    .setColor(0x1b2838)
-    .setTitle(`🎮 ${game.name}`)
-    .setURL(`https://store.steampowered.com/app/${game.id}`)
-    .setImage(game.tiny_image ?? null)
-    .addFields({ name: '🇮🇩 Steam Indonesia', value: price })
-    .setFooter({ text: 'Data: Steam' });
-
-  if (others.length) {
-    embed.addFields({
-      name: '🔎 Bukan game ini?',
-      value: `Mungkin maksudmu: ${others.slice(0, 4).map((g) => g.name).join(', ')}`,
-    });
-  }
-
-  await interaction.editReply({ embeds: [embed] });
 }
 
-async function handleHarga(interaction) {
-  const query = interaction.options.getString('game').trim();
-  await interaction.deferReply();
-
-  let results;
-  try {
-    results = await fetchJson(`${CHEAPSHARK_API}/games?title=${encodeURIComponent(query)}&limit=5`);
-  } catch (error) {
-    console.error('Price search failed:', error.message);
-    await interaction.editReply('Gagal mengambil data harga, coba lagi nanti ya 🙏');
-    return;
-  }
-
-  if (!results.length) {
-    await replyFromSteamSearch(interaction, query);
-    return;
-  }
-
-  const [best, ...others] = results;
-  let details;
-  let stores;
-  try {
-    [details, stores] = await Promise.all([
-      fetchJson(`${CHEAPSHARK_API}/games?id=${best.gameID}`),
-      getStoreNames(),
-    ]);
-  } catch (error) {
-    console.error('Price details failed:', error.message);
-    await interaction.editReply('Gagal mengambil data harga, coba lagi nanti ya 🙏');
-    return;
-  }
+// Builds the embed from a CheapShark game (prices from every store) plus the Steam Indonesia price
+async function buildDealsEmbed(gameId, { steamPriceText, fallbackUrl }) {
+  const [details, stores] = await Promise.all([
+    fetchJson(`${CHEAPSHARK_API}/games?id=${gameId}`),
+    getStoreNames(),
+  ]);
 
   const steamAppId = details.info.steamAppID;
-  const steamPrice = steamAppId ? await getSteamIndonesiaPrice(steamAppId) : null;
+  let steamValue = steamPriceText;
+  if (!steamValue && steamAppId) {
+    const steamPrice = await getSteamIndonesiaPrice(steamAppId);
+    if (steamPrice) {
+      steamValue = steamPrice.free ? 'Gratis' : `**${steamPrice.text}**`;
+      if (steamPrice.discount > 0) steamValue += ` (diskon ${steamPrice.discount}%)`;
+    }
+  }
 
   const deals = details.deals
     .sort((a, b) => Number(a.price) - Number(b.price))
@@ -142,32 +114,122 @@ async function handleHarga(interaction) {
   const embed = new EmbedBuilder()
     .setColor(0x1b2838)
     .setTitle(`🎮 ${details.info.title}`)
-    .setURL(steamAppId ? `https://store.steampowered.com/app/${steamAppId}` : `https://www.cheapshark.com/search#q:${encodeURIComponent(query)}`)
+    .setURL(steamAppId ? `https://store.steampowered.com/app/${steamAppId}` : fallbackUrl)
     .setImage(details.info.thumb?.replace('capsule_sm_120', 'capsule_231x87') ?? null)
     .setFooter({ text: 'Harga toko lain dalam USD (harga US) • Data: Steam & CheapShark' });
 
-  if (steamPrice) {
-    let value = steamPrice.free ? 'Gratis' : `**${steamPrice.text}**`;
-    if (steamPrice.discount > 0) value += ` (diskon ${steamPrice.discount}%)`;
-    embed.addFields({ name: '🇮🇩 Steam Indonesia', value });
-  }
-  if (deals.length) {
-    embed.addFields({ name: '🛒 Harga termurah sekarang', value: deals.join('\n') });
-  }
+  if (steamValue) embed.addFields({ name: '🇮🇩 Steam Indonesia', value: steamValue });
+  if (deals.length) embed.addFields({ name: '🛒 Harga termurah sekarang', value: deals.join('\n') });
   if (details.cheapestPriceEver?.price) {
     embed.addFields({
       name: '📉 Termurah sepanjang masa',
       value: `${usd(details.cheapestPriceEver.price)} (<t:${details.cheapestPriceEver.date}:D>)`,
     });
   }
-  if (others.length) {
-    embed.addFields({
-      name: '🔎 Bukan game ini?',
-      value: `Mungkin maksudmu: ${others.map((g) => g.external).join(', ')}`,
-    });
-  }
-
-  await interaction.editReply({ embeds: [embed] });
+  return embed;
 }
 
-module.exports = { handleHarga };
+function addAlternatives(embed, names) {
+  if (!names.length) return;
+  embed.addFields({ name: '🔎 Bukan game ini?', value: `Mungkin maksudmu: ${names.slice(0, 4).join(', ')}` });
+}
+
+// { embed, relevant } for a title, or null if no store knows it. Throws if CheapShark is unreachable.
+// Steam first (popularity order, Rupiah price), then CheapShark for other stores;
+// games that aren't on Steam fall back to a CheapShark title search.
+async function findGameEmbed(query) {
+  const items = await searchSteam(query);
+  if (items.length) {
+    const game = items.find((item) => isRelevant(item.name, query)) ?? items[0];
+    const others = items.filter((item) => item !== game).map((item) => item.name);
+    const steamPriceText = formatSteamSearchPrice(game.price);
+    let embed = null;
+    try {
+      const listing = (await fetchJson(`${CHEAPSHARK_API}/games?steamAppID=${game.id}`))[0];
+      if (listing) embed = await buildDealsEmbed(listing.gameID, { steamPriceText });
+    } catch (error) {
+      // Other stores are a bonus: still show the Steam price if CheapShark is down
+      console.error('CheapShark lookup failed:', error.message);
+    }
+    if (!embed) {
+      // Free-to-play or Steam-only: CheapShark doesn't list it
+      embed = new EmbedBuilder()
+        .setColor(0x1b2838)
+        .setTitle(`🎮 ${game.name}`)
+        .setURL(`https://store.steampowered.com/app/${game.id}`)
+        .setImage(game.tiny_image ?? null)
+        .addFields({ name: '🇮🇩 Steam Indonesia', value: steamPriceText })
+        .setFooter({ text: 'Data: Steam' });
+    }
+    addAlternatives(embed, others);
+    return { embed, relevant: isRelevant(game.name, query) };
+  }
+
+  const results = await fetchJson(`${CHEAPSHARK_API}/games?title=${encodeURIComponent(query)}&limit=5`);
+  if (!results.length) return null;
+  const best = results.find((r) => isRelevant(r.external, query)) ?? results[0];
+  const embed = await buildDealsEmbed(best.gameID, {
+    fallbackUrl: `https://www.cheapshark.com/search#q:${encodeURIComponent(query)}`,
+  });
+  addAlternatives(embed, results.filter((r) => r !== best).map((r) => r.external));
+  return { embed, relevant: isRelevant(best.external, query) };
+}
+
+const CORRECT_TITLE_PROMPT = `The user typed a video game title to look up its price, but no store found it.
+It may have typos, missing spaces, an abbreviation, or an Indonesian name. Return the game's official English title
+as listed on Steam (without edition names unless the user typed one). If you can't tell which game it is, return null.`;
+
+const CORRECT_TITLE_SCHEMA = {
+  type: 'object',
+  properties: { title: { type: ['string', 'null'] } },
+  required: ['title'],
+  additionalProperties: false,
+};
+
+async function correctTitle(query) {
+  try {
+    const { title } = await generateJson({
+      system: CORRECT_TITLE_PROMPT,
+      content: query,
+      schema: CORRECT_TITLE_SCHEMA,
+      maxTokens: 100,
+      effort: 'low',
+    });
+    const cleaned = title?.trim().slice(0, 100);
+    return cleaned && cleaned.toLowerCase() !== query.toLowerCase() ? cleaned : null;
+  } catch (error) {
+    logApiError('harga title', error);
+    return null;
+  }
+}
+
+async function handleHarga(interaction) {
+  const query = interaction.options.getString('game').trim();
+  await interaction.deferReply();
+
+  try {
+    let found = await findGameEmbed(query);
+    let content;
+    // Nothing found, or only a loose match: maybe a typo or nickname ("gta5", "monsther hunter")
+    if (!found?.relevant) {
+      const corrected = await correctTitle(query);
+      const retry = corrected ? await findGameEmbed(corrected) : null;
+      if (retry && (retry.relevant || !found)) {
+        found = retry;
+        content = `🔎 Tidak ada yang cocok dengan **${query}**, ini hasil untuk **${corrected}**:`;
+      }
+    }
+
+    const embed = found?.embed;
+    if (!embed) {
+      await interaction.editReply(`Game **${query}** tidak ditemukan. Coba tulis judulnya dalam bahasa Inggris atau lebih lengkap.`);
+      return;
+    }
+    await interaction.editReply({ content, embeds: [embed], allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error('Price search failed:', error.message);
+    await interaction.editReply('Gagal mengambil data harga, coba lagi nanti ya 🙏');
+  }
+}
+
+module.exports = { handleHarga, findGameEmbed, correctTitle };

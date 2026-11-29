@@ -4,7 +4,7 @@ const { PermissionFlagsBits } = require('discord.js');
 const { generateText, logApiError, AIRefusalError } = require('../ai');
 const { CHAT_HISTORY_LIMIT, CHAT_HISTORY_MAX_AGE_MS } = require('../config');
 const { getImageAttachments, loadImageBlocks } = require('../images');
-const { getServerInfo } = require('./serverInfo');
+const { getServerInfo, linkChannelNames } = require('./serverInfo');
 const {
   getAuthorName,
   getDisplayName,
@@ -33,7 +33,8 @@ CONTEXT
 - Respond ONLY to <user_message>. Decide the reply language from <user_message> only.
 - In the chat log, your own earlier messages are labeled "ChatVM (you)".
 - Users may attach images. Look at them when they are relevant to the question.
-- The system prompt may end with <server_info> (YoiGan's rules, self-roles, and public channels). Use it to answer questions about the server: rules, how to get a role, which channel to use. Mention channels as #name.
+- The system prompt may end with <server_info> (YoiGan's rules, self-roles, and public channels). Use it to answer questions about the server: rules, how to get a role, which channel to use.
+- To mention a channel, copy its code from <server_info> exactly, e.g. <#1182279675192545340>. Discord turns it into a clickable link. Never write a channel as plain "#name" text, and never make up a channel code.
 - If something about the server is not in <server_info>, say you're not sure and suggest asking an admin. Never invent rules or roles.
 
 ═══════════════════════════════════════
@@ -157,7 +158,7 @@ function buildPromptText({ history, repliedMessage, client, authorName, userText
 }
 
 async function sendReply(message, text) {
-  const [first, ...rest] = splitMessage(text);
+  const [first, ...rest] = splitMessage(linkChannelNames(text, message.guild));
   // Never let AI output ping @everyone, roles, or users
   const allowedMentions = { parse: [], repliedUser: true };
   await message.reply({ content: first, allowedMentions });

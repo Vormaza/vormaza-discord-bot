@@ -75,9 +75,10 @@ function listPublicChannels(guild) {
       lines.push(`[${cleanText(category)}]`);
       currentCategory = category;
     }
-    const prefix = channel.type === ChannelType.GuildVoice ? '🔊 ' : '#';
+    const kind = channel.type === ChannelType.GuildVoice ? ' (voice)' : '';
     const topic = channel.topic ? ` — ${truncate(cleanText(channel.topic).replace(/\n/g, ' '), 120)}` : '';
-    lines.push(`${prefix}${channel.name}${topic}`);
+    // The AI copies the <#id> code so the channel shows up as a clickable link
+    lines.push(`<#${channel.id}> = #${channel.name}${kind}${topic}`);
   }
   return lines.join('\n');
 }
@@ -101,6 +102,33 @@ async function refreshServerInfo(client) {
   }
 }
 
+const LINKABLE_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildForum, ChannelType.GuildVoice];
+// Letters and digits only: "🤖)bots" -> "bots", "minecraft-smp" -> "minecraftsmp"
+const channelKey = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+// Safety net for AI replies: turns plain "#bots" / "#🤖) bots" / "#minecraft-smp" into a clickable <#id>.
+// Only public channels, and only names that match exactly one channel.
+function linkChannelNames(text, guild) {
+  if (!guild || !text.includes('#')) return text;
+  const everyone = guild.roles.everyone;
+  const byKey = new Map();
+  for (const channel of guild.channels.cache.values()) {
+    if (!LINKABLE_TYPES.includes(channel.type)) continue;
+    if (!channel.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel)) continue;
+    const key = channelKey(channel.name);
+    if (key) byKey.set(key, byKey.has(key) ? null : channel); // null = ambiguous
+  }
+
+  // "#", optional emoji/symbol prefix like "🤖)" (maybe followed by a space), then the name
+  return text.replace(
+    /(^|[^<\w&])#([^\s\p{L}\p{N}#<>`]{0,8}) ?([\p{L}\p{N}][\p{L}\p{N}_-]*)/gu,
+    (match, before, prefix, name) => {
+      const channel = byKey.get(channelKey(name));
+      return channel ? `${before}<#${channel.id}>` : match;
+    },
+  );
+}
+
 function getServerInfo(guildId) {
   return guildId === YOIGAN_GUILD_ID ? serverInfo : '';
 }
@@ -110,4 +138,4 @@ async function startServerInfo(client) {
   setInterval(() => refreshServerInfo(client), REFRESH_MS);
 }
 
-module.exports = { startServerInfo, getServerInfo, refreshServerInfo };
+module.exports = { startServerInfo, getServerInfo, refreshServerInfo, linkChannelNames };
