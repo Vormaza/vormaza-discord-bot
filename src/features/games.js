@@ -11,7 +11,7 @@ const {
 } = require('discord.js');
 const { generateJson, logApiError } = require('../ai');
 const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
-const { getRandomItem, getDisplayName, isBotMentioned } = require('../utils');
+const { getRandomItem, getDisplayName, isBotMentioned, isReplyToBotChat } = require('../utils');
 const { createGuildStore } = require('../storage');
 const { getWibDateKey, getWibParts, formatMonthKey } = require('../time');
 
@@ -250,9 +250,18 @@ async function checkMinigameChannel(interaction) {
   return false;
 }
 
+// A text game or Tebak Lagu is running in this channel
+function isChannelBusy(channelId) {
+  return activeGames.has(channelId) || require('./songQuiz').isSongQuizChannel(channelId);
+}
+
+function hasActiveGame(channelId) {
+  return activeGames.has(channelId);
+}
+
 async function reserveGameChannel(interaction) {
   if (!(await checkMinigameChannel(interaction))) return false;
-  if (activeGames.has(interaction.channelId)) {
+  if (isChannelBusy(interaction.channelId)) {
     await interaction.reply({
       content: 'Masih ada game yang berjalan. Selesaikan dulu ya!',
       flags: MessageFlags.Ephemeral,
@@ -439,12 +448,13 @@ const dailyRunning = new Set(); // guildIds being posted right now
 
 async function postDailyQuestion(client, guildId) {
   const channelId = getMinigamesChannelId(guildId);
-  if (!channelId || activeGames.has(channelId)) return; // no channel set, or busy: try again next minute
+  if (!channelId || isChannelBusy(channelId)) return; // no channel set, or busy: try again next minute
   const channel = await client.channels.fetch(channelId).catch(() => null);
   if (!channel?.isTextBased?.() || channel.guildId !== guildId) return;
 
   const state = dailyStore.get(guildId);
   const today = getWibDateKey();
+  const previousDate = state.lastDate;
   activeGames.set(channelId, { type: 'loading' });
   try {
     const useEmoji = Math.random() < 0.4;
@@ -461,9 +471,16 @@ async function postDailyQuestion(client, guildId) {
       .setTitle('📆 Pertanyaan Harian')
       .setDescription(`${useEmoji ? `# ${quiz.emojis}` : `**${quiz.question}**`}\n\nKetik jawabanmu di chat. Yang pertama benar dapat **+${DAILY_POINTS} poin**. Waktu **${DAILY_DURATION_MS / 60000} menit**!`)
       .setFooter({ text: label });
-    await channel.send({ embeds: [embed] });
-    launchTypedGame(channel, quiz, { durationMs: DAILY_DURATION_MS, hintAfterMs: DAILY_HINT_AFTER_MS, points: DAILY_POINTS });
+    // Marked before sending, so a restart in between can't post a second question today
     state.lastDate = today;
+    await dailyStore.save(guildId);
+    try {
+      await channel.send({ embeds: [embed] });
+    } catch (error) {
+      state.lastDate = previousDate;
+      throw error;
+    }
+    launchTypedGame(channel, quiz, { durationMs: DAILY_DURATION_MS, hintAfterMs: DAILY_HINT_AFTER_MS, points: DAILY_POINTS });
     state.failedTries = 0;
     await dailyStore.save(guildId);
     console.log(`📆 Daily question posted (${guildId})`);
@@ -497,7 +514,7 @@ async function checkDailyQuestion(client) {
 // (so the AI chat should not also reply to it).
 // For games in other modules (sambung kata): one game per channel at a time
 function claimChannel(channelId, game) {
-  if (activeGames.has(channelId)) return false;
+  if (isChannelBusy(channelId)) return false;
   activeGames.set(channelId, game);
   return true;
 }
@@ -519,7 +536,7 @@ async function handleGameMessage(message, client) {
 
   if (game.type === 'sambung') {
     if (await require('./sambungKata').handleSambungMessage(game, message)) return true;
-    return !isBotMentioned(message, client);
+    return !isBotMentioned(message, client) && !(await isReplyToBotChat(message, client));
   }
 
   if (game.type === 'tebak' && isCorrectAnswer(message.content, game.acceptedAnswers)) {
@@ -537,7 +554,7 @@ async function handleGameMessage(message, client) {
   }
 
   // While a game is running, plain messages are guesses, not chat with the bot
-  return !isBotMentioned(message, client);
+  return !isBotMentioned(message, client) && !(await isReplyToBotChat(message, client));
 }
 
 // ── /trivia ───────────────────────────────────────────────
@@ -774,6 +791,7 @@ module.exports = {
   checkAchievements,
   startSambungKata,
   checkMinigameChannel,
+  hasActiveGame,
   // exported for testing
   isCorrectAnswer,
   normalizeAnswer,

@@ -32,6 +32,14 @@ function isBotMentioned(message, client) {
   return Boolean(botRoleId && message.content.includes(`<@&${botRoleId}>`));
 }
 
+// True if the message replies to one of ChatVM's chat answers (a bot reply without embeds), so a game
+// running in the channel doesn't swallow a conversation with the bot. Replies to game posts don't count.
+async function isReplyToBotChat(message, client) {
+  if (!message.reference?.messageId) return false;
+  const replied = await message.fetchReference().catch(() => null);
+  return Boolean(replied && replied.author?.id === client.user.id && replied.reference && !replied.embeds?.length);
+}
+
 // "09.21" in Indonesian time
 function formatTime(date) {
   return date.toLocaleTimeString('id-ID', {
@@ -84,6 +92,7 @@ module.exports = {
   getDisplayName,
   getAuthorName,
   isBotMentioned,
+  isReplyToBotChat,
   formatTime,
   describeMessage,
   splitMessage,

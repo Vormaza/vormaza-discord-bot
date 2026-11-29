@@ -14,7 +14,7 @@ const {
 } = require('@discordjs/voice');
 const { generateJson, logApiError } = require('../ai');
 const { YTDLP_PATH, FFMPEG_PATH } = require('../config');
-const { getDisplayName, isBotMentioned } = require('../utils');
+const { getDisplayName, isBotMentioned, isReplyToBotChat } = require('../utils');
 const music = require('./music');
 const games = require('./games');
 
@@ -239,7 +239,7 @@ async function handleSongQuizMessage(message, client) {
     await finishRound(session, message);
     return true;
   }
-  return !isBotMentioned(message, client);
+  return !isBotMentioned(message, client) && !(await isReplyToBotChat(message, client));
 }
 
 // ── Commands ──────────────────────────────────────────────
@@ -253,6 +253,10 @@ async function handleStart(interaction) {
   }
   if (sessions.has(interaction.guildId)) {
     await interaction.reply({ content: 'Tebak Lagu sedang berjalan. Ikut main aja!', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (games.hasActiveGame(interaction.channelId)) {
+    await interaction.reply({ content: 'Masih ada game lain di channel ini. Selesaikan dulu ya!', flags: MessageFlags.Ephemeral });
     return;
   }
   if (music.hasActiveSession(interaction.guildId) || getVoiceConnection(interaction.guildId)) {
@@ -357,11 +361,16 @@ function hasSongQuiz(guildId) {
   return sessions.has(guildId);
 }
 
+function isSongQuizChannel(channelId) {
+  return [...sessions.values()].some((session) => session.channel?.id === channelId);
+}
+
 module.exports = {
   GENRE_CHOICES,
   handleTebakLagu,
   handleSongQuizMessage,
   hasSongQuiz,
+  isSongQuizChannel,
   // exported for testing
   pickSongs,
   prepareSong,

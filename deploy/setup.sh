@@ -30,6 +30,8 @@ mkdir -p data
 echo "==> Installing systemd service"
 sed -e "s|__USER__|$USER|" -e "s|__APP_DIR__|$APP_DIR|" deploy/chatvm.service \
   | sudo tee /etc/systemd/system/chatvm.service >/dev/null
+sudo mkdir -p /etc/systemd/system/chatvm.service.d
+sudo cp deploy/chatvm-network.conf /etc/systemd/system/chatvm.service.d/network.conf
 sudo systemctl daemon-reload
 sudo systemctl enable chatvm
 

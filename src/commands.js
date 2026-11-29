@@ -37,6 +37,7 @@ const { handleConfess } = require('./features/confessions');
 const { handleIngatan } = require('./features/memberMemory');
 const { handleGuardButton } = require('./features/guard');
 const { getSetting } = require('./guildSettings');
+const { YOIGAN_GUILD_ID } = require('./config');
 const { handlePengaturan, CHANNEL_CHOICES, ROLE_CHOICES } = require('./features/settingsCommand');
 
 const categoryOption = (option) => option
@@ -606,10 +607,10 @@ async function handleHelp(interaction) {
         name: '👋 Sambutan',
         value: `Member baru disambut di ${general} dan dapat DM perkenalan singkat soal server. Member yang keluar dipamitin. Admin mengatur channel-channel ini di \`/pengaturan\`.`,
       },
-      {
+      ...(interaction.guildId === YOIGAN_GUILD_ID ? [{
         name: '📰 Berita game mingguan',
-        value: `Tiap Sabtu jam 10.00 WIB aku kirim rangkuman berita game minggu itu (plus bocoran dan rumor yang belum pasti) di ${channel('newsChannelId', '#discussion')}.`,
-      },
+        value: 'Tiap Sabtu jam 10.00 WIB aku kirim rangkuman berita game minggu itu (plus bocoran dan rumor yang belum pasti) di #discussion.',
+      }] : []),
       { name: '🏓 /ping', value: 'Cek aku masih hidup atau tidak.' },
     )
     .setFooter({ text: 'Dibuat oleh Vormaza • vormaza.com' });

@@ -88,5 +88,5 @@ module.exports = {
 
   // Image understanding
   MAX_IMAGES: 4,
-  MAX_IMAGE_BYTES: 5 * 1024 * 1024, // Claude API limit per image
+  MAX_IMAGE_BYTES: 15 * 1024 * 1024, // largest Discord image we download (big ones are shrunk before sending)
 };

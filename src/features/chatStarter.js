@@ -27,6 +27,9 @@ const SCHEMA = {
 };
 
 // Per server: questions asked in one server are never reused or mentioned in another
+// After a failed attempt, wait before trying again (no AI call every 10 minutes while something is broken)
+const FAILURE_BACKOFF_MS = 60 * 60 * 1000;
+const backoffUntil = new Map(); // guildId -> timestamp
 const store = createGuildStore('chat-starter.json', () => ({ date: null, countToday: 0, lastPostedAt: 0, questions: [] }));
 const lastHumanMessageAt = new Map(); // guildId -> timestamp (missing = read from the channel on the first tick)
 
@@ -59,6 +62,7 @@ async function checkGuild(client, guildId) {
     state.countToday = 0;
   }
   if (state.countToday >= MAX_PER_DAY || now - state.lastPostedAt < MIN_GAP_MS) return;
+  if ((backoffUntil.get(guildId) ?? 0) > now) return;
 
   const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!channel) return;
@@ -84,15 +88,20 @@ async function checkGuild(client, guildId) {
     }));
   } catch (error) {
     logApiError('chat starter', error);
+    backoffUntil.set(guildId, now + FAILURE_BACKOFF_MS);
     return;
   }
   question = question?.trim().slice(0, 300);
-  if (!question) return;
+  if (!question) {
+    backoffUntil.set(guildId, now + FAILURE_BACKOFF_MS);
+    return;
+  }
 
   try {
     await channel.send({ content: `💬 ${question}`, allowedMentions: { parse: [] } });
   } catch (error) {
     console.error('Error posting chat starter:', error.message);
+    backoffUntil.set(guildId, now + FAILURE_BACKOFF_MS); // e.g. no permission: don't ask Claude again every 10 minutes
     return;
   }
   state.countToday += 1;

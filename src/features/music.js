@@ -99,6 +99,9 @@ function isPrivateAddress(address) {
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
   if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true; // carrier-grade NAT
   if (ip === '::1' || ip === '::' || /^f[cd]/i.test(ip) || /^fe[89ab]/i.test(ip) || /^ff/i.test(ip)) return true;
+  // IPv6 forms that carry an IPv4 address inside (NAT64, IPv4-compatible, 6to4, Teredo): never a music host
+  if (/^64:ff9b:/i.test(ip) || /^2002:/i.test(ip) || /^2001:0?:/i.test(ip) || /^2001:0000:/i.test(ip)) return true;
+  if (/^::[0-9a-f.]/i.test(ip)) return true; // "::7f00:1", "::127.0.0.1" (IPv4-mapped "::ffff:" was unmapped above)
   return false;
 }
 

@@ -25,18 +25,44 @@ function sniffImageType(buffer) {
   return null;
 }
 
+// Claude reads images up to ~1568 px on the long side and rejects anything over 5 MB of base64 (~3.75 MB raw),
+// so bigger images are scaled down to a JPEG first. That also keeps requests small and cheap.
+const MAX_SIDE = 1568;
+const MAX_SEND_BYTES = 3.5 * 1024 * 1024;
+
+async function shrinkIfNeeded(buffer, mediaType) {
+  const { loadImage, createCanvas } = require('@napi-rs/canvas');
+  let image;
+  try {
+    image = await loadImage(buffer);
+  } catch {
+    return buffer.length <= MAX_SEND_BYTES ? { buffer, mediaType } : null;
+  }
+  const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
+  if (scale === 1 && buffer.length <= MAX_SEND_BYTES) return { buffer, mediaType };
+  const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; // JPEG has no transparency
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const jpeg = await canvas.encode('jpeg', 85);
+  return jpeg.length <= MAX_SEND_BYTES ? { buffer: jpeg, mediaType: 'image/jpeg' } : null;
+}
+
 // Downloads images from Discord's CDN. Images that fail to load or aren't a supported format are skipped.
 async function loadImageBlocks(attachments) {
   const results = await Promise.allSettled(
     attachments.map(async (attachment) => {
-      const response = await fetch(attachment.url);
+      const response = await fetch(attachment.url, { signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error(`Image download failed (${response.status})`);
       const buffer = Buffer.from(await response.arrayBuffer());
-      const mediaType = sniffImageType(buffer);
-      if (!mediaType) throw new Error('Unsupported image format');
+      const sniffed = sniffImageType(buffer);
+      if (!sniffed) throw new Error('Unsupported image format');
+      const ready = await shrinkIfNeeded(buffer, sniffed);
+      if (!ready) throw new Error('Image too large');
       return {
         type: 'image',
-        source: { type: 'base64', media_type: mediaType, data: buffer.toString('base64') },
+        source: { type: 'base64', media_type: ready.mediaType, data: ready.buffer.toString('base64') },
       };
     }),
   );

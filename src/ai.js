@@ -6,6 +6,9 @@ const { assertBudget, recordUsage, AIBudgetError } = require('./aiLimits');
 // Reads ANTHROPIC_API_KEY from the environment (.env)
 const anthropic = new Anthropic({ timeout: AI_TIMEOUT_MS, maxRetries: 1 });
 
+// Tool calls Claude may make in one round of a reply (the rest are refused)
+const MAX_TOOL_CALLS_PER_ROUND = 5;
+
 class AIRefusalError extends Error {
   constructor() {
     super('Claude declined to answer');
@@ -103,13 +106,25 @@ async function generateWithTools({
     messages.push({ role: 'assistant', content: response.content });
     const calls = response.content.filter((block) => block.type === 'tool_use');
     onToolUse?.(calls.map((call) => call.name));
-    const results = await Promise.all(calls.map(async (call) => {
-      try {
-        return { type: 'tool_result', tool_use_id: call.id, content: String(await runTool(call.name, call.input ?? {})) };
-      } catch (error) {
-        return { type: 'tool_result', tool_use_id: call.id, content: `Error: ${error.message}`, is_error: true };
+    // One at a time, at most MAX_TOOL_CALLS_PER_ROUND: "check the price of these 40 games" must not fan out into
+    // hundreds of AI calls and store requests (and get the server's IP rate-limited)
+    const results = [];
+    for (const [i, call] of calls.entries()) {
+      if (i >= MAX_TOOL_CALLS_PER_ROUND) {
+        results.push({
+          type: 'tool_result',
+          tool_use_id: call.id,
+          content: `Skipped: at most ${MAX_TOOL_CALLS_PER_ROUND} lookups per reply. Answer with what you have and say the rest can be asked separately.`,
+          is_error: true,
+        });
+        continue;
       }
-    }));
+      try {
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: String(await runTool(call.name, call.input ?? {})) });
+      } catch (error) {
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: `Error: ${error.message}`, is_error: true });
+      }
+    }
     messages.push({ role: 'user', content: results });
   }
 }

@@ -18,10 +18,13 @@ function loadJson(fileName, fallback) {
 // Pending write per file, so two saves of the same file never race on its temp file
 const writeQueues = new Map();
 
+let tempCounter = 0;
+
 async function writeAtomic(fileName, json) {
   const filePath = path.join(DATA_DIR, fileName);
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.tmp`;
+  // Unique temp name: even two writers of one file (or two bot processes during a restart) never share it
+  const tempPath = `${filePath}.${process.pid}.${++tempCounter}.tmp`;
   await fs.promises.writeFile(tempPath, json);
   await fs.promises.rename(tempPath, filePath);
 }

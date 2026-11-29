@@ -12,10 +12,34 @@ function getFacts(guildId, userId) {
   return store.get(guildId).users[userId] ?? [];
 }
 
-// Adds (or refreshes) one fact; the oldest is dropped beyond MAX_FACTS
-async function remember(guildId, userId, fact) {
+// Data that must never be stored, whatever the AI decides: emails, phone/ID/card numbers, links, secrets
+const SENSITIVE = [
+  /[^\s@]+@[^\s@]+\.[a-z]{2,}/i,
+  /(?:\d[\s.-]?){8,}/,
+  /https?:\/\/|www\./i,
+  /\b(password|passwd|sandi|kata sandi|otp|api key|nik|ktp|rekening|alamat rumah)\b/i,
+];
+
+const words = (text) => String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+
+// A fact must come from what the member themself wrote now (at least one word in common, allowing
+// short forms like "valo" for "valorant"), so text from someone else can't plant memories about them
+function isFromOwnMessage(fact, ownText) {
+  const own = words(ownText);
+  if (!own.length) return false;
+  return words(fact).some((w) => own.some((o) => o === w || (o.length >= 4 && w.startsWith(o)) || (w.length >= 4 && o.startsWith(w))));
+}
+
+// Adds (or refreshes) one fact; the oldest is dropped beyond MAX_FACTS.
+// `ownText` (the member's own message) is checked when given.
+async function remember(guildId, userId, fact, ownText = null) {
   const text = truncate(String(fact ?? '').replace(/\s+/g, ' ').trim(), 200);
   if (text.length < 3) return 'Nothing to save.';
+  if (SENSITIVE.some((pattern) => pattern.test(text))) return 'Not saved: personal or sensitive data is never stored.';
+  if (ownText !== null && !isFromOwnMessage(text, ownText)) {
+    return 'Not saved: only save facts the person wrote about themselves in their own message.';
+  }
   const data = store.get(guildId);
   const facts = (data.users[userId] ?? []).filter((f) => f.fact.toLowerCase() !== text.toLowerCase());
   facts.push({ fact: text, at: Date.now() });
@@ -24,11 +48,16 @@ async function remember(guildId, userId, fact) {
   return 'Saved.';
 }
 
+// Removes the facts that contain every given word (whole words, at least one of 3+ letters)
 async function forgetFact(guildId, userId, fact) {
   const data = store.get(guildId);
-  const needle = String(fact ?? '').toLowerCase();
+  const needle = words(fact);
+  if (!needle.length) return 'Give a few specific words from the fact to remove.';
   const before = (data.users[userId] ?? []).length;
-  data.users[userId] = (data.users[userId] ?? []).filter((f) => !f.fact.toLowerCase().includes(needle));
+  data.users[userId] = (data.users[userId] ?? []).filter((f) => {
+    const have = new Set(words(f.fact));
+    return !needle.every((w) => have.has(w));
+  });
   if (!data.users[userId].length) delete data.users[userId];
   await store.save(guildId);
   return before === (data.users[userId]?.length ?? 0) ? 'No matching memory.' : 'Forgotten.';

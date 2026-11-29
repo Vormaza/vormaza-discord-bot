@@ -12,7 +12,6 @@ const CHANNEL_SETTINGS = {
   feedbackChannelId: 'Channel saran (/saran)',
   rulesChannelId: 'Channel rules (dibaca AI)',
   confessionsChannelId: 'Channel confessions',
-  newsChannelId: 'Channel berita game mingguan',
   bumpChannelId: 'Channel bump DISBOARD',
 };
 const ROLE_SETTINGS = {

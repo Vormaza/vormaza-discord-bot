@@ -74,14 +74,23 @@ async function handleExplain(interaction) {
   }
 
   try {
-    const explanation = await generateText({
+    const explain = (images) => generateText({
       system: EXPLAIN_SYSTEM_PROMPT,
       content: [
-        ...imageBlocks,
+        ...images,
         { type: 'text', text: `Pesan dari ${getAuthorName(message)}:\n${text || '(hanya gambar)'}` },
       ],
       maxTokens: 2048,
     });
+    let explanation;
+    try {
+      explanation = await explain(imageBlocks);
+    } catch (error) {
+      // An image Claude can't read: explain the text alone if there is any
+      if (!imageBlocks.length || !text || error?.status !== 400 || !/image/i.test(error?.message ?? '')) throw error;
+      logApiError('explain (image skipped)', error);
+      explanation = await explain([]);
+    }
     await replyEphemeral(interaction, `💡 **Penjelasan:**\n${explanation}`);
   } catch (error) {
     if (!(error instanceof AIRefusalError)) logApiError('explain', error);

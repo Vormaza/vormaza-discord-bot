@@ -175,7 +175,7 @@ const memory = require('./memberMemory');
 
 const HANDLERS = {
   // Memory tools only ever touch the person who sent the message, in this server
-  remember_fact: ({ fact }, { guild, member }) => memory.remember(guild.id, member.id, fact),
+  remember_fact: ({ fact }, { guild, member, ownText }) => memory.remember(guild.id, member.id, fact, ownText),
   forget_fact: ({ fact }, { guild, member }) => memory.forgetFact(guild.id, member.id, fact),
   game_price: gamePrice,
   free_games: freeGames,
@@ -191,7 +191,7 @@ function createToolRunner(message) {
     const handler = HANDLERS[name];
     if (!handler) throw new Error(`Unknown tool ${name}`);
     console.log(`🛠️  Chat tool: ${name} ${JSON.stringify(input).slice(0, 100)}`);
-    return handler(input, { guild: message.guild, member: message.member ?? { id: message.author.id } });
+    return handler(input, { guild: message.guild, member: message.member ?? { id: message.author.id }, ownText: message.content ?? '' });
   };
 }
 
