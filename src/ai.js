@@ -110,7 +110,7 @@ function alertOwner(key, text) {
 
 function logApiError(context, error) {
   if (error instanceof AIBudgetError) {
-    console.warn(`[${context}] skipped: daily AI budget reached`);
+    console.warn(`[${context}] skipped: AI budget reached`);
     return;
   }
   const billing = error instanceof Anthropic.APIError && /credit|billing|balance/i.test(error.message);

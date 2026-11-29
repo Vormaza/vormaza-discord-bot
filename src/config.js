@@ -3,10 +3,12 @@ module.exports = {
   // AI
   AI_MODEL: 'claude-haiku-5-5',
   AI_TIMEOUT_MS: 45 * 1000, // give up on a slow Claude request after 45 seconds
-  // Limits so nobody can burn the API credit (the owner is exempt from the per-person limits)
-  AI_USER_PER_MINUTE: 5,
-  AI_USER_PER_HOUR: 50,
-  AI_DAILY_BUDGET_USD: 3, // all AI pauses until 00:00 WIB above this estimated daily spend (~$90/month)
+  // The credit is meant to be used: no per-person limits (null = off). Only budgets guard against a
+  // bug burning the whole credit. Set the per-person numbers again if spam ever becomes a problem.
+  AI_USER_PER_MINUTE: null,
+  AI_USER_PER_HOUR: null,
+  AI_MONTHLY_BUDGET_USD: 195, // of the $200/month credit; AI pauses until the 1st above this
+  AI_DAILY_BUDGET_USD: 60, // only catches a runaway bug (even heavy normal use stays far below this)
   // Claude Haiku 5.5 price per 1M tokens (prompts up to 100K tokens), used to estimate spend
   AI_PRICE_PER_MTOK: { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
   // People & servers
