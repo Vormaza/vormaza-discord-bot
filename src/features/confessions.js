@@ -50,7 +50,9 @@ async function handleSend(interaction) {
     return;
   }
 
+  // Reserve the number before sending, so two confessions at once never share a number
   const number = data.nextNumber;
+  data.nextNumber += 1;
   const embed = new EmbedBuilder()
     .setColor(COLORS[number % COLORS.length])
     .setTitle(`🤫 Confession #${number}`)
@@ -62,12 +64,12 @@ async function handleSend(interaction) {
   try {
     message = await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
   } catch (error) {
+    if (data.nextNumber === number + 1) data.nextNumber = number; // give the number back
     console.error('Error posting confession:', error.message);
     await interaction.reply({ content: 'Gagal mengirim confession, coba lagi nanti ya 🙏', flags: MessageFlags.Ephemeral });
     return;
   }
 
-  data.nextNumber += 1;
   data.items[number] = { authorId: interaction.user.id, messageId: message.id, createdAt: Date.now() };
   lastSentAt.set(cooldownKey, Date.now());
   await save(guildId);

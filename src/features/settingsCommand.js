@@ -1,6 +1,7 @@
 // /pengaturan (admins): which channel/role this server uses for announcements, reports, minigames, etc.
 // Settings only affect the server they were set in.
-const { EmbedBuilder, MessageFlags, ChannelType } = require('discord.js');
+const { EmbedBuilder, MessageFlags, ChannelType, PermissionFlagsBits } = require('discord.js');
+const { OWNER_ID } = require('../config');
 const { getSettings, setSetting, CHANNEL_SETTINGS, ROLE_SETTINGS } = require('../guildSettings');
 const { refreshServerInfo } = require('./serverInfo');
 
@@ -10,7 +11,7 @@ const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement
 
 async function handleView(interaction) {
   const settings = getSettings(interaction.guildId);
-  const line = (key, label, format) => `**${label}**\n${settings[key] ? format(settings[key]) : '— belum diatur'}`;
+  const line = (key, label, format) => `**${label}**\n${settings[key] ? format(settings[key]) : '— belum diatur / dimatikan'}`;
   const lines = [
     ...Object.entries(CHANNEL_SETTINGS).map(([key, label]) => line(key, label, (id) => `<#${id}>`)),
     ...Object.entries(ROLE_SETTINGS).map(([key, label]) => line(key, label, (id) => `<@&${id}>`)),
@@ -30,6 +31,12 @@ async function handleChannel(interaction) {
     await interaction.reply({ content: 'Pilih channel teks ya.', flags: MessageFlags.Ephemeral });
     return;
   }
+  // The rules channel is read by the AI and quoted in public replies, so it must be public itself
+  if (channel && key === 'rulesChannelId'
+    && !channel.permissionsFor(interaction.guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel)) {
+    await interaction.reply({ content: 'Channel rules harus bisa dilihat semua member (@everyone), karena isinya dipakai AI untuk menjawab di depan umum.', flags: MessageFlags.Ephemeral });
+    return;
+  }
   if (channel && !channel.permissionsFor(interaction.guild.members.me)?.has(['ViewChannel', 'SendMessages'])) {
     await interaction.reply({ content: `Aku belum bisa melihat atau mengirim pesan di ${channel}. Tambahkan izinnya dulu ya.`, flags: MessageFlags.Ephemeral });
     return;
@@ -37,23 +44,50 @@ async function handleChannel(interaction) {
   await setSetting(interaction.guildId, key, channel?.id ?? null);
   if (key === 'rulesChannelId') refreshServerInfo(interaction.client).catch(() => {});
   await interaction.reply({
-    content: channel ? `✅ **${CHANNEL_SETTINGS[key]}** sekarang ${channel}.` : `🗑️ **${CHANNEL_SETTINGS[key]}** dikosongkan.`,
+    content: channel ? `✅ **${CHANNEL_SETTINGS[key]}** sekarang ${channel}.` : `🗑️ **${CHANNEL_SETTINGS[key]}** dimatikan. Atur lagi channel-nya untuk menyalakan.`,
     flags: MessageFlags.Ephemeral,
   });
+}
+
+// Why a role can't be used, or null if it's fine
+async function roleProblem(interaction, key, role) {
+  const { guild } = interaction;
+  if (role.id === guild.id) return 'Role @everyone tidak bisa dipakai.';
+  if (role.managed) return 'Role milik bot/integrasi tidak bisa dipakai.';
+  if (role.position >= guild.members.me.roles.highest.position) return 'Role itu ada di atas role bot, jadi bot tidak bisa membagikannya. Turunkan posisinya dulu.';
+  const isTop = interaction.user.id === OWNER_ID || interaction.user.id === guild.ownerId;
+  if (!isTop && role.position >= interaction.member.roles.highest.position) return 'Kamu hanya bisa memilih role yang posisinya di bawah role tertinggimu.';
+  if (key === 'motwRoleId') {
+    // The bot takes this role away from everyone else every Monday, so it must be a dedicated role
+    await guild.members.fetch().catch(() => {});
+    if (role.members.size > 1) return `Role ini dipegang ${role.members.size} member. Role Member of the Week dicabut dari semua orang selain pemenang tiap Senin, jadi pakai role khusus yang baru.`;
+  }
+  return null;
 }
 
 async function handleRole(interaction) {
   const key = interaction.options.getString('jenis');
   const role = interaction.options.getRole('role');
+  const problem = role ? await roleProblem(interaction, key, role) : null;
+  if (problem) {
+    await interaction.reply({ content: `⚠️ ${problem}`, flags: MessageFlags.Ephemeral });
+    return;
+  }
   await setSetting(interaction.guildId, key, role?.id ?? null);
   await interaction.reply({
-    content: role ? `✅ **${ROLE_SETTINGS[key]}** sekarang ${role}.` : `🗑️ **${ROLE_SETTINGS[key]}** dikosongkan.`,
+    content: role ? `✅ **${ROLE_SETTINGS[key]}** sekarang ${role}.` : `🗑️ **${ROLE_SETTINGS[key]}** dimatikan.`,
     flags: MessageFlags.Ephemeral,
     allowedMentions: { parse: [] },
   });
 }
 
 async function handlePengaturan(interaction) {
+  // Checked here too, not only through Discord's command permissions (an admin could widen those)
+  const allowed = interaction.user.id === OWNER_ID || interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
+  if (!allowed) {
+    await interaction.reply({ content: 'Cuma admin (izin Manage Server) yang bisa mengubah pengaturan.', flags: MessageFlags.Ephemeral });
+    return undefined;
+  }
   const sub = interaction.options.getSubcommand();
   if (sub === 'lihat') return handleView(interaction);
   if (sub === 'channel') return handleChannel(interaction);

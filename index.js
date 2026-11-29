@@ -35,6 +35,8 @@ const { startWishlist } = require('./src/features/wishlist');
 const { startMabar } = require('./src/features/mabar');
 const { startChatStarter, noteMessage } = require('./src/features/chatStarter');
 const { startGuard, handleGuardMessage, handleGuardJoin } = require('./src/features/guard');
+const { flushAchievements } = require('./src/features/achievements');
+const { flushWrites } = require('./src/storage');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
 // Asking for it while it's off makes login fail, so only request it when it's enabled.
@@ -90,24 +92,36 @@ async function main() {
       console.error('Error registering slash commands:', error.message);
     }
 
-    await restoreBumpReminder(client);
-    await startActivityTracking(client);
-    startReminders(client);
-    startEvents(client);
-    startCelebrations(client);
-    startMinigames(client);
-    startGiveaways(client);
-    startHolidays(client);
-    await startServerInfo(client);
-    startStatusRotation(client);
-    await startMaintenance(client);
-    startMonthlyReport(client);
-    startWrapped(client);
-    startFreeGames(client);
-    startWishlist(client);
-    startMabar(client);
-    startChatStarter(client);
-    startGuard();
+    // Each feature starts on its own: one that is slow (e.g. catching up a missed week) or fails
+    // never delays or stops the others.
+    const starters = {
+      maintenance: () => startMaintenance(client),
+      reminders: () => startReminders(client),
+      events: () => startEvents(client),
+      giveaways: () => startGiveaways(client),
+      mabar: () => startMabar(client),
+      status: () => startStatusRotation(client),
+      guard: () => startGuard(),
+      serverInfo: () => startServerInfo(client),
+      bump: () => restoreBumpReminder(client),
+      activity: () => startActivityTracking(client),
+      celebrations: () => startCelebrations(client),
+      minigames: () => startMinigames(client),
+      holidays: () => startHolidays(client),
+      monthlyReport: () => startMonthlyReport(client),
+      wrapped: () => startWrapped(client),
+      freeGames: () => startFreeGames(client),
+      wishlist: () => startWishlist(client),
+      chatStarter: () => startChatStarter(client),
+    };
+    for (const [name, start] of Object.entries(starters)) {
+      Promise.resolve()
+        .then(start)
+        .catch((error) => {
+          console.error(`Failed to start ${name}:`, error);
+          reportProblem(`start-${name}`, `Fitur **${name}** gagal dinyalakan: \`${String(error?.message ?? error).slice(0, 200)}\``);
+        });
+    }
   });
 
   client.on(Events.MessageCreate, async (message) => {
@@ -139,9 +153,16 @@ async function main() {
   client.on(Events.VoiceStateUpdate, handleVoiceStateUpdate);
 
   // Save activity stats before the bot stops
+  let shuttingDown = false;
   async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`🛑 ${signal} received, saving data...`);
-    await saveActivity();
+    // Save everything that is waiting (activity, badges, queued writes) before exiting,
+    // so nothing is lost or announced twice after the restart
+    await saveActivity().catch(() => {});
+    await flushAchievements().catch(() => {});
+    await flushWrites().catch(() => {});
     markCleanShutdown();
     client.destroy();
     process.exit(0);

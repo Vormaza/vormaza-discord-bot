@@ -4,11 +4,13 @@
 const {
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
   GuildScheduledEventEntityType,
   GuildScheduledEventPrivacyLevel,
 } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
 const { getSetting } = require('../guildSettings');
+const { takeId, releaseId } = require('../guildIds');
 const { getDisplayName } = require('../utils');
 const {
   MINUTE_MS,
@@ -110,7 +112,7 @@ async function handleCreate(interaction) {
   }
 
   const event = {
-    id: data.nextId++,
+    id: takeId(data, interaction.guildId),
     guildId: interaction.guildId,
     channelId: channel.id,
     title,
@@ -144,7 +146,7 @@ async function handleCreate(interaction) {
   } catch (error) {
     console.error('Error announcing event:', error.message);
     await interaction.editReply(`Aku tidak bisa mengirim pesan ke ${channel}. Cek izin bot di channel itu ya.`);
-    data.nextId -= 1;
+    releaseId(data, interaction.guildId);
     if (scheduledEventId) await interaction.guild.scheduledEvents.delete(scheduledEventId).catch(() => {});
     return;
   }
@@ -198,6 +200,11 @@ async function handleCancel(interaction) {
 
 async function handleEvent(interaction) {
   const subcommand = interaction.options.getSubcommand();
+  // Checked here too, not only through Discord's command permissions (an admin could widen those)
+  if (subcommand !== 'daftar' && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageEvents)) {
+    await interaction.reply({ content: 'Cuma admin (izin Manage Events) yang bisa mengatur acara.', flags: MessageFlags.Ephemeral });
+    return undefined;
+  }
   if (subcommand === 'buat') return handleCreate(interaction);
   if (subcommand === 'daftar') return handleList(interaction);
   if (subcommand === 'batal') return handleCancel(interaction);

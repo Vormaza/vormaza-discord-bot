@@ -44,10 +44,9 @@ function getSetting(guildId, key) {
   return getSettings(guildId)[key] ?? null;
 }
 
+// null turns a feature off (it also overrides YoiGan's default, so admins can really switch it off)
 async function setSetting(guildId, key, value) {
-  const data = store.get(guildId);
-  if (value === null || value === undefined) delete data[key];
-  else data[key] = value;
+  store.get(guildId)[key] = value ?? null;
   await store.save(guildId);
 }
 

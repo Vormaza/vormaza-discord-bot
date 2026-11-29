@@ -211,7 +211,8 @@ async function handleHarga(interaction) {
     let found = await findGameEmbed(query);
     let content;
     // Nothing found, or only a loose match: maybe a typo or nickname ("gta5", "monsther hunter")
-    if (!found?.relevant) {
+    // (the AI typo correction counts toward the member's AI limit; without it, plain search only)
+    if (!found?.relevant && !require('../aiLimits').checkMemberAi(interaction.guildId, interaction.user.id)) {
       const corrected = await correctTitle(query);
       const retry = corrected ? await findGameEmbed(corrected) : null;
       if (retry && (retry.relevant || !found)) {

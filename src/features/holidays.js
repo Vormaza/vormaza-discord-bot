@@ -29,6 +29,7 @@ const greetingPrompt = (serverName) => `Kamu menulis ucapan hari besar untuk ser
 const store = createGuildStore(DATA_FILE, () => ({ lastRunDate: null, greeted: [] }));
 let calendar = { events: [], loadedAt: 0 };
 const running = new Set(); // guildIds
+const retryAt = new Map(); // guildId -> timestamp of the next try after a failure
 
 function save(guildId) {
   return store.save(guildId).catch((error) => console.error('Error saving holidays:', error.message));
@@ -131,14 +132,16 @@ async function checkDaily(client) {
   for (const guildId of allGuildIds(client)) {
     const data = store.get(guildId);
     if (running.has(guildId) || data.lastRunDate === todayKey) continue;
+    if (Date.now() < (retryAt.get(guildId) ?? 0)) continue;
     if (!getGuildChannel(client, guildId, 'generalChannelId')) continue;
 
     running.add(guildId);
-    data.lastRunDate = todayKey;
     try {
       await announceToday(client, guildId);
+      data.lastRunDate = todayKey; // only after it worked, so a failed calendar fetch is retried
     } catch (error) {
-      console.error('Error with holiday greetings:', error.message);
+      console.error('Error with holiday greetings (retrying in 15 min):', error.message);
+      retryAt.set(guildId, Date.now() + 15 * 60 * 1000);
     } finally {
       await save(guildId);
       running.delete(guildId);

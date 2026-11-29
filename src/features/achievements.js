@@ -39,6 +39,16 @@ function scheduleSave(guildId) {
   }, 5000));
 }
 
+// Saves badges right away (on shutdown), instead of waiting for the 5-second timer
+async function flushAchievements() {
+  const pending = [...saveTimers.entries()];
+  for (const [guildId, timer] of pending) {
+    clearTimeout(timer);
+    saveTimers.delete(guildId);
+    await store.save(guildId).catch((error) => console.error('Error saving achievements:', error.message));
+  }
+}
+
 function getStats(guildId, userId, member) {
   // Required here (not at the top) to avoid circular requires
   const activity = require('./activity');
@@ -161,4 +171,4 @@ function getEarnedBadges(guildId, userId) {
     .filter((b) => b.tier !== undefined);
 }
 
-module.exports = { checkAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };
+module.exports = { checkAchievements, flushAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };

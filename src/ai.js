@@ -1,6 +1,7 @@
 // Claude API wrapper
 const Anthropic = require('@anthropic-ai/sdk');
 const { AI_MODEL, AI_TIMEOUT_MS } = require('./config');
+const { assertBudget, recordUsage, AIBudgetError } = require('./aiLimits');
 
 // Reads ANTHROPIC_API_KEY from the environment (.env)
 const anthropic = new Anthropic({ timeout: AI_TIMEOUT_MS, maxRetries: 1 });
@@ -24,6 +25,7 @@ async function createMessage({ system, content, maxTokens, effort, format, cache
   const outputConfig = { effort };
   if (format) outputConfig.format = format;
 
+  assertBudget();
   const response = await anthropic.messages.create({
     model: AI_MODEL,
     max_tokens: maxTokens,
@@ -34,6 +36,7 @@ async function createMessage({ system, content, maxTokens, effort, format, cache
     output_config: outputConfig,
     messages: [{ role: 'user', content }],
   });
+  recordUsage(response.usage);
 
   if (response.stop_reason === 'refusal') throw new AIRefusalError();
   return response;
@@ -70,6 +73,7 @@ async function generateWithTools({
   const systemBlocks = cacheSystem ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
 
   for (let round = 0; ; round++) {
+    assertBudget();
     const response = await anthropic.messages.create({
       model: AI_MODEL,
       max_tokens: maxTokens,
@@ -80,6 +84,7 @@ async function generateWithTools({
       ...(round >= maxRounds && { tool_choice: { type: 'none' } }),
       messages,
     });
+    recordUsage(response.usage);
 
     if (response.stop_reason === 'refusal') throw new AIRefusalError();
     if (response.stop_reason !== 'tool_use') return extractText(response);
@@ -104,6 +109,10 @@ function alertOwner(key, text) {
 }
 
 function logApiError(context, error) {
+  if (error instanceof AIBudgetError) {
+    console.warn(`[${context}] skipped: daily AI budget reached`);
+    return;
+  }
   const billing = error instanceof Anthropic.APIError && /credit|billing|balance/i.test(error.message);
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
     alertOwner('claude-auth', 'API key Claude ditolak (`ANTHROPIC_API_KEY` tidak valid atau dicabut). Semua fitur AI berhenti sampai key di server diganti.');
@@ -122,4 +131,4 @@ function logApiError(context, error) {
   }
 }
 
-module.exports = { generateText, generateJson, generateWithTools, logApiError, AIRefusalError };
+module.exports = { generateText, generateJson, generateWithTools, logApiError, AIRefusalError, AIBudgetError };

@@ -106,6 +106,11 @@ async function handleWrapped(interaction) {
     return;
   }
 
+  const limited = require('../aiLimits').checkMemberAi(interaction.guildId, interaction.user.id);
+  if (limited) {
+    await interaction.reply({ content: limited, flags: MessageFlags.Ephemeral });
+    return;
+  }
   await interaction.deferReply();
   let ai = null;
   try {

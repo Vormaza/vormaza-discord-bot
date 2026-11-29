@@ -31,7 +31,7 @@ const NEW_ACCOUNT_MS = 7 * DAY_MS;
 const DUPLICATE_WINDOW_MS = 60 * 1000;
 const DUPLICATE_CHANNELS = 3;
 const FLOOD_WINDOW_MS = 10 * 1000;
-const FLOOD_MESSAGES = 8;
+const FLOOD_MESSAGES = 12; // fast typers send a lot of short messages; only real floods get caught
 const MASS_MENTIONS = 5;
 const RAID_WINDOW_MS = 60 * 1000;
 const RAID_JOINS = 10;
@@ -217,7 +217,7 @@ async function report(client, guildId, { member, user, title, reason, content, a
   });
 }
 
-async function punish(message, { title, reason, extraMessageIds = [], timeoutMs }) {
+async function punish(message, { title, reason, extraMessageIds = [], timeoutMs, hijackHint = true }) {
   const { member, author, client } = message;
   const actions = [];
   const me = message.guild.members.me;
@@ -243,11 +243,11 @@ async function punish(message, { title, reason, extraMessageIds = [], timeoutMs 
     ? `⏳ Timeout ${Math.round(timeoutMs / MINUTE_MS)} menit`
     : '⚠️ Tidak bisa timeout (izin Timeout Members belum ada, atau role-nya lebih tinggi dari bot)');
 
-  await author.send(
-    `🛡️ Pesanmu di **${message.guild.name}** dihapus otomatis: ${reason}.\n`
-    + 'Kalau kamu tidak merasa mengirimnya, akunmu mungkin dibajak: segera ganti password Discord, aktifkan 2FA, dan '
-    + 'cabut aplikasi mencurigakan di Settings → Authorized Apps. Kalau ini salah deteksi, hubungi admin ya.',
-  ).catch(() => {});
+  const advice = hijackHint
+    ? 'Kalau kamu tidak merasa mengirimnya, akunmu mungkin dibajak: segera ganti password Discord, aktifkan 2FA, dan '
+      + 'cabut aplikasi mencurigakan di Settings → Authorized Apps. Kalau ini salah deteksi, hubungi admin ya.'
+    : 'Pelan-pelan ya, timeout-nya selesai sebentar lagi. Kalau ini salah deteksi, hubungi admin ya.';
+  await author.send(`🛡️ Pesanmu di **${message.guild.name}** dihapus otomatis: ${reason}.\n${advice}`).catch(() => {});
 
   console.log(`🛡️  Guard: ${title} — ${author.tag} — ${reason}`);
   await report(client, message.guildId, { member, title, reason, content: message.content, actions, showUndo: timedOut });
@@ -306,7 +306,7 @@ async function handleGuardMessage(message) {
 
   // 3. Mass mentions
   if (message.mentions.users.size >= MASS_MENTIONS) {
-    await punish(message, { title: 'Mention massal', reason: `Mention ${message.mentions.users.size} orang sekaligus`, timeoutMs: FLOOD_TIMEOUT_MS });
+    await punish(message, { title: 'Mention massal', reason: `Mention ${message.mentions.users.size} orang sekaligus`, timeoutMs: FLOOD_TIMEOUT_MS, hijackHint: false });
     return true;
   }
 
@@ -318,6 +318,7 @@ async function handleGuardMessage(message) {
       reason: `${burst.length} pesan dalam ${FLOOD_WINDOW_MS / 1000} detik`,
       extraMessageIds: burst.slice(0, -1).map(({ channelId, messageId }) => ({ channelId, messageId })),
       timeoutMs: FLOOD_TIMEOUT_MS,
+      hijackHint: false,
     });
     recentByUser.delete(recentKey(message));
     return true;
@@ -387,6 +388,16 @@ async function handleGuardButton(interaction) {
 function startGuard() {
   refreshDomains().catch(console.error);
   setInterval(() => refreshDomains().catch(console.error), REFRESH_MS);
+  // Forget old activity so these maps don't grow forever
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, list] of recentByUser) {
+      if (!list.some((m) => now - m.at < DUPLICATE_WINDOW_MS)) recentByUser.delete(key);
+    }
+    for (const [guildId, joins] of recentJoins) {
+      if (!joins.some((t) => now - t < RAID_WINDOW_MS)) recentJoins.delete(guildId);
+    }
+  }, 5 * MINUTE_MS).unref();
 }
 
 module.exports = {

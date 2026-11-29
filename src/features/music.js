@@ -73,6 +73,35 @@ function isUrl(text) {
   return /^https?:\/\//i.test(text);
 }
 
+// Private, loopback, link-local and cloud-metadata addresses: a member's link must never make the
+// server fetch these (it would let them poke at the VPS's own network)
+function isPrivateAddress(address) {
+  const ip = address.replace(/^::ffff:/i, '');
+  if (/^(0|10|127)\./.test(ip)) return true;
+  if (/^169\.254\./.test(ip) || /^192\.168\./.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true; // carrier-grade NAT
+  if (ip === '::1' || ip === '::' || /^f[cd]/i.test(ip) || /^fe[89ab]/i.test(ip)) return true;
+  return false;
+}
+
+// Throws if a link isn't a public http(s) address
+async function assertPublicUrl(text) {
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error('Link tidak valid.');
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Cuma link http/https yang bisa diputar.');
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal')) throw new Error('Link itu tidak bisa diputar.');
+  const addresses = await require('node:dns').promises.lookup(host, { all: true }).catch(() => null);
+  if (!addresses?.length) throw new Error('Alamat link itu tidak ditemukan.');
+  if (addresses.some((a) => isPrivateAddress(a.address))) throw new Error('Link itu tidak bisa diputar.');
+  return url;
+}
+
 function runYtDlp(args) {
   return new Promise((resolve, reject) => {
     execFile(
@@ -152,15 +181,16 @@ async function search(query, source, requestedBy) {
 async function resolveTracks(query, source, requestedBy) {
   if (!isUrl(query)) return search(query, source, requestedBy);
 
-  if (/open\.spotify\.com\/(intl-\w+\/)?track\//.test(query)) {
-    return search(await spotifyToSearch(query), source, requestedBy);
-  }
-  if (/open\.spotify\.com\//.test(query)) {
+  const url = await assertPublicUrl(query);
+  if (url.hostname === 'open.spotify.com') {
+    if (/^\/(intl-\w+\/)?track\//.test(url.pathname)) {
+      return search(await spotifyToSearch(url.href), source, requestedBy);
+    }
     throw new Error('Untuk Spotify, baru link lagu (track) yang didukung, belum playlist/album.');
   }
 
   try {
-    const info = await runYtDlp(['--flat-playlist', '--playlist-end', String(MUSIC_MAX_PLAYLIST), query]);
+    const info = await runYtDlp(['--flat-playlist', '--playlist-end', String(MUSIC_MAX_PLAYLIST), '--', url.href]);
     if (info.entries) {
       return info.entries
         .filter((e) => e.url)
@@ -170,8 +200,8 @@ async function resolveTracks(query, source, requestedBy) {
   } catch (error) {
     // Not a page yt-dlp knows: treat it as a direct audio stream (internet radio)
     return [{
-      title: new URL(query).hostname,
-      url: query,
+      title: url.hostname,
+      url: url.href,
       duration: null,
       isLive: true,
       source: SOURCE_LABELS.direct,
@@ -198,10 +228,11 @@ function createStream(state, track) {
   let ytdlp = null;
 
   if (track.direct) {
-    ffmpegArgs.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', track.url);
+    // Only network protocols, so a stream can't read local files
+    ffmpegArgs.push('-protocol_whitelist', 'http,https,tcp,tls', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', track.url);
   } else {
     ytdlp = spawn(YTDLP_PATH, [
-      '--no-warnings', '--quiet', '--no-playlist', '-f', 'bestaudio/best', '-o', '-', track.url,
+      '--no-warnings', '--quiet', '--no-playlist', '-f', 'bestaudio/best', '-o', '-', '--', track.url,
     ]);
     ffmpegArgs.push('-i', 'pipe:0');
   }
@@ -222,9 +253,12 @@ function createStream(state, track) {
         require('./maintenance').reportProblem('youtube-blocked',
           'YouTube menolak permintaan dari server ("confirm you\'re not a bot"). `/musik` masih bisa pakai SoundCloud; YouTube biasanya pulih sendiri setelah beberapa jam.');
       }
-      state.textChannel.send(blocked
-        ? `⚠️ YouTube sedang menolak permintaan dari server untuk **${truncate(track.title, 80)}**. Coba lagi nanti, atau pakai \`sumber: SoundCloud\`.`
-        : `⚠️ **${truncate(track.title, 80)}** tidak bisa diputar, lanjut ke lagu berikutnya.`).catch(() => {});
+      state.textChannel.send({
+        content: blocked
+          ? `⚠️ YouTube sedang menolak permintaan dari server untuk **${truncate(track.title, 80)}**. Coba lagi nanti, atau pakai \`sumber: SoundCloud\`.`
+          : `⚠️ **${truncate(track.title, 80)}** tidak bisa diputar, lanjut ke lagu berikutnya.`,
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     });
   }
   ffmpeg.stderr.on('data', (data) => console.error('[music] ffmpeg:', data.toString().trim()));
@@ -321,7 +355,7 @@ async function playNext(state) {
     }
   } catch (error) {
     console.error('[music] play failed:', error.message);
-    await state.textChannel.send(`⚠️ Gagal memutar **${next.title}**, lanjut ke lagu berikutnya.`).catch(() => {});
+    await state.textChannel.send({ content: `⚠️ Gagal memutar **${truncate(next.title, 80)}**, lanjut ke lagu berikutnya.`, allowedMentions: { parse: [] } }).catch(() => {});
     state.current = null;
     playNext(state);
   }
@@ -387,7 +421,7 @@ async function getOrCreateState(interaction, voiceChannel) {
   });
   player.on('error', (error) => {
     console.error('[music] player error:', error.message);
-    state.textChannel.send(`⚠️ Ada masalah saat memutar **${state.current?.title ?? 'lagu'}**, lanjut ke berikutnya.`).catch(() => {});
+    state.textChannel.send({ content: `⚠️ Ada masalah saat memutar **${truncate(state.current?.title ?? 'lagu', 80)}**, lanjut ke berikutnya.`, allowedMentions: { parse: [] } }).catch(() => {});
   });
 
   // Kicked or moved out: try to recover, otherwise clean up
@@ -552,7 +586,7 @@ async function handleMusik(interaction) {
 
   switch (sub) {
     case 'skip':
-      await interaction.reply(`⏭️ ${who} skip **${truncate(state.current?.title ?? 'lagu', 100)}**.`);
+      await interaction.reply({ content: `⏭️ ${who} skip **${truncate(state.current?.title ?? 'lagu', 100)}**.`, allowedMentions: { parse: [] } });
       if (state.loop === 'lagu') state.current = null; // skipping a looped song moves on
       state.player.stop(true);
       break;
@@ -674,6 +708,7 @@ module.exports = {
   getNowPlaying,
   hasActiveSession,
   runYtDlp,
+  assertPublicUrl,
   handleMusik,
   handleMusicButton,
   handleVoiceStateUpdate,

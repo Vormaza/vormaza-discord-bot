@@ -88,6 +88,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 ### 🛡️ For the owner
 - **Monthly report**: on the 1st of every month, the owner gets a DM with last month's numbers (members joined/left, messages, voice hours, busiest and quietest channels, busiest hour, top members, pending suggestions) plus an AI analysis with suggestions. **`/laporan`** *(admin)* shows the month so far.
 - **Automatic backups**: every night at 03:00 WIB all data is backed up to `data/backups/` (the last 14 are kept), and every Sunday the backup is sent to the owner by DM.
+- **AI usage limits**: each member can make a few AI requests per minute and per hour, and all AI features pause for the day if estimated spend passes a daily budget (the owner gets a DM). Limits live in [`src/config.js`](src/config.js).
 - **Problem alerts**: the owner gets a DM if the bot crashed or stopped unexpectedly, the Claude API key or credit has a problem, or YouTube starts blocking music playback.
 
 ## 📋 Commands

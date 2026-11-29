@@ -197,6 +197,13 @@ async function handleChatMessage(message, client) {
     return;
   }
 
+  // Per-person and daily limits on AI use
+  const limited = require('../aiLimits').checkMemberAi(message.guildId, message.author.id);
+  if (limited) {
+    await message.reply({ content: limited, allowedMentions: { repliedUser: false } }).catch(() => {});
+    return;
+  }
+
   await message.channel.sendTyping().catch(() => {});
 
   const [history, imageBlocks] = await Promise.all([

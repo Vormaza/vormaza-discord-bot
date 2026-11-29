@@ -67,11 +67,12 @@ const SONG_SYSTEM_PROMPT = `Kamu memilih lagu untuk permainan tebak judul lagu d
 - Hindari lagu dengan lirik vulgar atau menyinggung, dan jangan ulangi lagu di daftar "lagu sebelumnya".`;
 
 const sessions = new Map(); // guildId -> session
-const recentSongs = [];
+const recentSongsByGuild = new Map(); // guildId -> recent songs (never shared between servers)
 
 // ── Songs ─────────────────────────────────────────────────
 
-async function pickSongs(genreKey, count) {
+async function pickSongs(guildId, genreKey, count) {
+  const recentSongs = recentSongsByGuild.get(guildId) ?? [];
   const previous = recentSongs.length ? `\n\nLagu sebelumnya (jangan diulang):\n${recentSongs.map((s) => `- ${s}`).join('\n')}` : '';
   const result = await generateJson({
     system: SONG_SYSTEM_PROMPT,
@@ -178,8 +179,10 @@ async function startRound(session) {
     accepted: [prepared.title, ...prepared.aliases].map(games.normalizeAnswer).filter(Boolean),
     solved: false,
   };
+  const recentSongs = recentSongsByGuild.get(session.guildId) ?? [];
   recentSongs.push(`${prepared.artist} - ${prepared.title}`);
   if (recentSongs.length > RECENT_SONG_LIMIT) recentSongs.shift();
+  recentSongsByGuild.set(session.guildId, recentSongs);
 
   playClip(session, session.current);
   await session.channel.send(
@@ -191,9 +194,10 @@ async function startRound(session) {
 
   session.hintTimer = setTimeout(() => {
     if (session.current?.solved) return;
-    session.channel.send(
-      `💡 **Petunjuk:** penyanyinya **${session.current.artist}** • judul: \`${games.answerPattern(session.current.title)}\``,
-    ).catch(() => {});
+    session.channel.send({
+      content: `💡 **Petunjuk:** penyanyinya **${session.current.artist}** • judul: \`${games.answerPattern(session.current.title)}\``,
+      allowedMentions: { parse: [] },
+    }).catch(() => {});
   }, HINT_AFTER_MS);
 
   session.roundTimer = setTimeout(() => finishRound(session, null), ROUND_MS);
@@ -218,7 +222,7 @@ async function finishRound(session, winnerMessage) {
     await winnerMessage.react('✅').catch(() => {});
     await winnerMessage.reply({ content: `🎉 Benar! ${song} (+1 poin)`, allowedMentions: { repliedUser: false } }).catch(() => {});
   } else {
-    await session.channel.send(`⏰ Waktu habis! Jawabannya ${song}`).catch(() => {});
+    await session.channel.send({ content: `⏰ Waktu habis! Jawabannya ${song}`, allowedMentions: { parse: [] } }).catch(() => {});
   }
 
   setTimeout(() => startRound(session), PAUSE_BETWEEN_ROUNDS_MS);
@@ -267,6 +271,7 @@ async function handleStart(interaction) {
   // Reserve right away so two people can't start at once
   const session = {
     guildId: interaction.guildId,
+    startedBy: interaction.user.id,
     channel: interaction.channel,
     round: 0,
     totalRounds,
@@ -275,10 +280,15 @@ async function handleStart(interaction) {
     current: null,
   };
   sessions.set(interaction.guildId, session);
-  await interaction.deferReply();
+  try {
+    await interaction.deferReply();
+  } catch (error) {
+    sessions.delete(interaction.guildId); // interaction expired: don't leave the server locked
+    throw error;
+  }
 
   try {
-    session.songs = await pickSongs(genreKey, totalRounds + 4); // a few spares in case some can't be played
+    session.songs = await pickSongs(interaction.guildId, genreKey, totalRounds + 4); // a few spares in case some can't be played
   } catch (error) {
     sessions.delete(interaction.guildId);
     logApiError('tebaklagu', error);
@@ -326,7 +336,13 @@ async function handleStop(interaction) {
     await interaction.reply({ content: 'Tidak ada Tebak Lagu yang berjalan.', flags: MessageFlags.Ephemeral });
     return;
   }
-  await interaction.reply(`⏹️ ${getDisplayName(interaction.member, interaction.user)} menghentikan Tebak Lagu.`);
+  const canStop = interaction.user.id === session.startedBy
+    || interaction.memberPermissions?.has(PermissionFlagsBits.ManageMessages);
+  if (!canStop) {
+    await interaction.reply({ content: 'Cuma yang memulai Tebak Lagu (atau mod) yang bisa menghentikannya.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.reply({ content: `⏹️ ${getDisplayName(interaction.member, interaction.user)} menghentikan Tebak Lagu.`, allowedMentions: { parse: [] } });
   endSession(session, null);
 }
 

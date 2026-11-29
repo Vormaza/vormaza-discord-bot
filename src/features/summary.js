@@ -37,6 +37,11 @@ async function handleRangkum(interaction) {
     });
     return;
   }
+  const limited = require('../aiLimits').checkMemberAi(interaction.guildId, interaction.user.id);
+  if (limited) {
+    await interaction.reply({ content: limited, flags: MessageFlags.Ephemeral });
+    return;
+  }
   lastUsedByChannel.set(interaction.channelId, Date.now());
 
   await interaction.deferReply();

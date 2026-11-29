@@ -31,6 +31,11 @@ async function replyEphemeral(interaction, text) {
 
 async function handleTranslate(interaction) {
   const message = interaction.targetMessage;
+  const limited = require('../aiLimits').checkMemberAi(interaction.guildId, interaction.user.id);
+  if (limited) {
+    await interaction.reply({ content: limited, flags: MessageFlags.Ephemeral });
+    return;
+  }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   const text = message.cleanContent?.trim();
@@ -54,6 +59,11 @@ async function handleTranslate(interaction) {
 
 async function handleExplain(interaction) {
   const message = interaction.targetMessage;
+  const limited = require('../aiLimits').checkMemberAi(interaction.guildId, interaction.user.id);
+  if (limited) {
+    await interaction.reply({ content: limited, flags: MessageFlags.Ephemeral });
+    return;
+  }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
   const text = describeMessage(message, 3000);

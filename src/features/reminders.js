@@ -18,6 +18,9 @@ const MAX_TEXT_LENGTH = 200;
 
 const data = loadJson(DATA_FILE, { nextId: 1, items: [] });
 
+// Reminders made in this server (older ones without a server are only listed in YoiGan, where they were made)
+const inThisServer = (r, interaction) => (r.guildId ?? require('../config').YOIGAN_GUILD_ID) === (interaction.guildId ?? null);
+
 function save() {
   return saveJson(DATA_FILE, data).catch((error) => {
     console.error('Error saving reminders:', error.message);
@@ -63,7 +66,7 @@ async function handleCreate(interaction) {
     return;
   }
 
-  const mine = data.items.filter((r) => r.userId === interaction.user.id);
+  const mine = data.items.filter((r) => r.userId === interaction.user.id && inThisServer(r, interaction));
   if (mine.length >= MAX_REMINDERS_PER_USER) {
     await interaction.reply({
       content: `Kamu sudah punya ${MAX_REMINDERS_PER_USER} pengingat aktif. Batalkan salah satu dulu pakai \`/ingatkan batal\`.`,
@@ -73,7 +76,7 @@ async function handleCreate(interaction) {
   }
 
   const reminder = {
-    id: data.nextId++,
+    id: require('../guildIds').takeId(data, interaction.guildId),
     userId: interaction.user.id,
     guildId: interaction.guildId ?? null,
     channelId: interaction.channelId,
@@ -89,9 +92,6 @@ async function handleCreate(interaction) {
     flags: MessageFlags.Ephemeral,
   });
 }
-
-// Reminders made in this server (older ones without a server are only listed in YoiGan, where they were made)
-const inThisServer = (r, interaction) => (r.guildId ?? require('../config').YOIGAN_GUILD_ID) === (interaction.guildId ?? null);
 
 async function handleList(interaction) {
   const mine = data.items

@@ -288,7 +288,7 @@ function endTebak(channel, game) {
   if (activeGames.get(channel.id) !== game) return;
   activeGames.delete(channel.id);
   channel
-    .send(`⏰ Waktu habis! Jawabannya **${game.quiz.answer}**.\n${game.quiz.explanation}`)
+    .send({ content: `⏰ Waktu habis! Jawabannya **${game.quiz.answer}**.\n${game.quiz.explanation}`, allowedMentions: { parse: [] } })
     .catch((error) => console.error('Error ending tebak:', error.message));
 }
 
@@ -330,7 +330,7 @@ async function runTebak(interaction) {
     setTimeout(() => {
       if (activeGames.get(channel.id) !== game) return;
       channel
-        .send(`💡 **Petunjuk:** ${quiz.hint}\nPola jawaban: \`${answerPattern(quiz.answer)}\``)
+        .send({ content: `💡 **Petunjuk:** ${quiz.hint}\nPola jawaban: \`${answerPattern(quiz.answer)}\``, allowedMentions: { parse: [] } })
         .catch((error) => console.error('Error sending hint:', error.message));
     }, TEBAK_HINT_AFTER_MS),
     setTimeout(() => endTebak(channel, game), TEBAK_DURATION_MS),
@@ -372,9 +372,10 @@ async function handleGameMessage(message, client) {
 
     const points = addPoint(message.author, message.member);
     await message.react('✅').catch(() => {});
-    await message.reply(
-      `🎉 Benar! Jawabannya **${game.quiz.answer}**. +1 poin (${points} poin bulan ini)\n${game.quiz.explanation}`,
-    );
+    await message.reply({
+      content: `🎉 Benar! Jawabannya **${game.quiz.answer}**. +1 poin (${points} poin bulan ini)\n${game.quiz.explanation}`,
+      allowedMentions: { parse: [], repliedUser: true },
+    });
     checkAchievements(message.client, message.author, message.member);
     return true;
   }

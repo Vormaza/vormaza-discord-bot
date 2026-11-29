@@ -558,7 +558,9 @@ function scheduleNextAnnouncement(client) {
   console.log(`📅 Member of the Week announcement in ${Math.round(delay / 3600000)} hours`);
 }
 
-// If the bot was offline at Monday 00:00, announce the missed week on startup
+// If the bot was offline at Monday 00:00, or the announcement failed, announce the missed week
+// (checked on startup and every 15 minutes; gives up after a few failed tries and tells the owner)
+const weekAttempts = new Map(); // `${guildId}:${weekKey}` -> failed tries
 async function announceMissedWeeks(client) {
   const currentWeek = getWeekKey();
   for (const guildId of allGuildIds(client)) {
@@ -567,7 +569,16 @@ async function announceMissedWeeks(client) {
       .filter((key) => key < currentWeek && (!data.lastAnnouncedWeek || key > data.lastAnnouncedWeek))
       .sort()
       .pop();
-    if (missed) await announceWeek(client, guildId, missed);
+    if (!missed) continue;
+    const key = `${guildId}:${missed}`;
+    if ((weekAttempts.get(key) ?? 0) >= MAX_ATTEMPTS) continue;
+    await announceWeek(client, guildId, missed);
+    if (store.get(guildId).lastAnnouncedWeek !== missed) {
+      weekAttempts.set(key, (weekAttempts.get(key) ?? 0) + 1);
+      if (weekAttempts.get(key) >= MAX_ATTEMPTS) {
+        require('./maintenance').reportProblem(`motw-${guildId}`, `Pengumuman Member of the Week ${missed} gagal terus. Cek izin bot di channel umum.`);
+      }
+    }
   }
 }
 
@@ -618,11 +629,33 @@ async function announceMonth(client, guildId, monthKey) {
   console.log(`🗓️ Member of the Month ${monthKey} (${guildId}): ${winner.user.tag}`);
 }
 
+const RETRY_MS = 15 * 60 * 1000;
+const MAX_ATTEMPTS = 8; // ~2 hours of retries, then give up and tell the owner
+
+// A Member of the Month announcement that failed (e.g. Discord hiccup) is tried again later
+async function retryPendingMonth(client, guildId, data) {
+  const pending = data.pendingMonth;
+  if (!pending || Date.now() < pending.nextAt) return;
+  try {
+    await announceMonth(client, guildId, pending.month);
+    delete data.pendingMonth;
+  } catch (error) {
+    pending.attempts += 1;
+    pending.nextAt = Date.now() + RETRY_MS;
+    if (pending.attempts >= MAX_ATTEMPTS) {
+      delete data.pendingMonth;
+      require('./maintenance').reportProblem(`motm-${guildId}`, `Pengumuman Member of the Month ${pending.month} gagal terus: \`${error.message}\``);
+    }
+  }
+  markDirty(guildId);
+}
+
 // Checks every minute whether a new month started (also catches up after downtime)
 async function checkNewMonth(client) {
   const currentMonth = getMonthKey();
   for (const guildId of allGuildIds(client)) {
     const data = store.get(guildId);
+    await retryPendingMonth(client, guildId, data);
     if (!data.lastCheckedMonth) {
       data.lastCheckedMonth = currentMonth;
       markDirty(guildId);
@@ -636,7 +669,8 @@ async function checkNewMonth(client) {
     try {
       await announceMonth(client, guildId, finishedMonth);
     } catch (error) {
-      console.error('Error announcing Member of the Month:', error);
+      console.error('Error announcing Member of the Month (will retry):', error.message);
+      data.pendingMonth = { month: finishedMonth, attempts: 1, nextAt: Date.now() + RETRY_MS };
     }
 
     // Keep the last 3 months of monthly stats
@@ -650,10 +684,38 @@ function getMotmWins(guildId, userId) {
   return (store.get(guildId).monthHistory ?? []).filter((h) => h.userId === userId).length;
 }
 
+const MAX_SONGS_PER_YEAR = 300;
+const MAX_SONGS_PER_USER = 50;
+
+// Keep only the most played entries of a { title: count } map
+function capCounts(counts, max) {
+  const entries = Object.entries(counts);
+  if (entries.length <= max) return counts;
+  return Object.fromEntries(entries.sort((a, b) => b[1] - a[1]).slice(0, max));
+}
+
+// Memory/file hygiene: old cooldown entries and very long song lists
+function prune() {
+  const now = Date.now();
+  for (const [key, at] of lastCountedMessage) {
+    if (now - at > ACTIVITY_MESSAGE_COOLDOWN_MS) lastCountedMessage.delete(key);
+  }
+  for (const guildId of store.guildIds()) {
+    const year = store.get(guildId).years?.[getMonthKey().slice(0, 4)];
+    if (!year) continue;
+    year.songs = capCounts(year.songs ?? {}, MAX_SONGS_PER_YEAR);
+    for (const userId of Object.keys(year.userSongs ?? {})) {
+      year.userSongs[userId] = capCounts(year.userSongs[userId], MAX_SONGS_PER_USER);
+    }
+  }
+}
+
 async function startActivityTracking(client) {
+  setInterval(prune, 60 * 60 * 1000).unref();
   setInterval(() => trackVoiceMinute(client), TICK_MS);
   setInterval(saveActivity, TICK_MS);
   setInterval(() => checkNewMonth(client).catch(console.error), TICK_MS);
+  setInterval(() => announceMissedWeeks(client).catch(console.error), RETRY_MS);
   scheduleNextAnnouncement(client);
   await checkNewMonth(client);
   await announceMissedWeeks(client);

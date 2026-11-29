@@ -21,7 +21,11 @@ kategori masalahnya (misalnya spam, kata kasar, pelecehan, NSFW, penipuan, atau 
 Jangan mengambil keputusan untuk moderator.`;
 
 const pending = new Map(); // `${reporterId}:${messageId}` -> { message, at }
-const alreadyReported = new Set(); // `${reporterId}:${messageId}`
+const alreadyReported = new Map(); // `${reporterId}:${messageId}` -> timestamp (forgotten after a day)
+setInterval(() => {
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+  for (const [key, at] of alreadyReported) if (at < dayAgo) alreadyReported.delete(key);
+}, 60 * 60 * 1000).unref();
 
 async function handleReportCommand(interaction) {
   const message = interaction.targetMessage;
@@ -111,7 +115,7 @@ async function handleReportModal(interaction) {
     return;
   }
 
-  alreadyReported.add(key);
+  alreadyReported.set(key, Date.now());
   await interaction.editReply('🚩 Makasih, laporanmu sudah dikirim ke mod. Yang melapor hanya terlihat oleh mod.');
 }
 

@@ -6,9 +6,11 @@ const {
   ButtonStyle,
   EmbedBuilder,
   MessageFlags,
+  PermissionFlagsBits,
 } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
 const { getSetting } = require('../guildSettings');
+const { takeId, releaseId } = require('../guildIds');
 const { MINUTE_MS, DAY_MS, parseDuration, discordTime } = require('../time');
 
 const DATA_FILE = 'giveaways.json';
@@ -138,7 +140,7 @@ async function handleStart(interaction) {
   }
 
   const giveaway = {
-    id: data.nextId++,
+    id: takeId(data, interaction.guildId),
     guildId: interaction.guildId,
     channelId: channel.id,
     messageId: null,
@@ -163,7 +165,7 @@ async function handleStart(interaction) {
       allowedMentions: { roles: eventsRoleId ? [eventsRoleId] : [] },
     });
   } catch (error) {
-    data.nextId -= 1;
+    releaseId(data, interaction.guildId);
     console.error('Error starting giveaway:', error.message);
     await interaction.reply({
       content: `Aku tidak bisa mengirim pesan ke ${channel}. Cek izin bot di channel itu ya.`,
@@ -237,6 +239,11 @@ async function handleList(interaction) {
 
 async function handleGiveaway(interaction) {
   const subcommand = interaction.options.getSubcommand();
+  // Checked here too, not only through Discord's command permissions (an admin could widen those)
+  if (subcommand !== 'daftar' && !interaction.memberPermissions?.has(PermissionFlagsBits.ManageEvents)) {
+    await interaction.reply({ content: 'Cuma admin (izin Manage Events) yang bisa mengatur giveaway.', flags: MessageFlags.Ephemeral });
+    return undefined;
+  }
   if (subcommand === 'mulai') return handleStart(interaction);
   if (subcommand === 'akhiri') return handleEndNow(interaction);
   if (subcommand === 'undiulang') return handleReroll(interaction);
@@ -247,7 +254,7 @@ async function handleGiveaway(interaction) {
 // "Ikut 🎉" button: join, or leave when clicked again
 async function handleGiveawayButton(interaction) {
   const id = Number(interaction.customId.split(':')[1]);
-  const giveaway = findGiveaway(id);
+  const giveaway = findGiveaway(id, interaction.guildId);
 
   if (!giveaway || giveaway.ended) {
     await interaction.reply({ content: 'Giveaway ini sudah selesai.', flags: MessageFlags.Ephemeral });

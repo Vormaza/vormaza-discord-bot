@@ -58,8 +58,8 @@ async function readSelfRoles(guild) {
   }
 }
 
-// Channels members can see: the public ones, or (in a server with no public channels, like a small
-// private one) the ones the bot can see. Only this server's channels.
+// Channels members can see: the public ones, or (in a server whose channels are all role-locked)
+// the ones the bot can see. Only this server's channels.
 function visibleChannels(guild, types) {
   const everyone = guild.roles.everyone;
   const me = guild.members.me;

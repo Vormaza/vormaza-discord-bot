@@ -40,6 +40,11 @@ function saveJson(fileName, data) {
   return current;
 }
 
+// Waits for every queued write (used on shutdown)
+async function flushWrites() {
+  await Promise.allSettled([...writeQueues.values()]);
+}
+
 // ── Per-server data ───────────────────────────────────────
 
 const isGuildId = (id) => typeof id === 'string' && /^\d{15,25}$/.test(id);
@@ -102,4 +107,4 @@ function migrateLegacyFiles() {
 }
 migrateLegacyFiles();
 
-module.exports = { loadJson, saveJson, createGuildStore, listStoredGuildIds, guildPath, GUILDS_DIR, LEGACY_YOIGAN_FILES };
+module.exports = { loadJson, saveJson, flushWrites, createGuildStore, listStoredGuildIds, guildPath, GUILDS_DIR, LEGACY_YOIGAN_FILES };
