@@ -4,7 +4,7 @@ module.exports = {
   AI_MODEL: 'claude-haiku-5-5',
   AI_TIMEOUT_MS: 45 * 1000, // give up on a slow Claude request after 45 seconds
   // People & servers
-  OWNER_ID: '466646594910027776',
+  OWNER_ID: '466646594910027776', // gets backups, problem alerts, and the monthly report by DM
   YOIGAN_GUILD_ID: '451760111417819146',
 
   // Where the bot keeps its data files (activity stats)
@@ -49,6 +49,12 @@ module.exports = {
   // Bump reminder (DISBOARD)
   DISBOARD_BOT_ID: '302050872383242240',
   BUMP_INTERVAL_MS: 2 * 60 * 60 * 1000, // 2 hours
+
+  // Backups of data/ (local copy every night, DM to the owner once a week)
+  BACKUP_HOUR_WIB: 3,
+  BACKUP_DM_WEEKDAY: 0, // 0 = Sunday
+  BACKUPS_TO_KEEP: 14,
+  ALERT_COOLDOWN_MS: 6 * 60 * 60 * 1000, // the same kind of problem is DMed at most every 6 hours
 
   // Chat memory: how many recent channel messages the bot reads as context
   CHAT_HISTORY_LIMIT: 20,

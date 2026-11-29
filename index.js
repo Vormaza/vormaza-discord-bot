@@ -27,6 +27,9 @@ const { handleAfkMessage } = require('./src/features/afk');
 const { startHolidays } = require('./src/features/holidays');
 const { startStatusRotation } = require('./src/features/status');
 const { handleSongQuizMessage } = require('./src/features/songQuiz');
+const { startMaintenance, markCleanShutdown, reportProblem } = require('./src/features/maintenance');
+const { startMonthlyReport } = require('./src/features/monthlyReport');
+const { startWrapped } = require('./src/features/wrapped');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
 // Asking for it while it's off makes login fail, so only request it when it's enabled.
@@ -60,7 +63,15 @@ async function main() {
   // Keep the bot alive on connection problems instead of crashing
   client.on(Events.Error, (error) => console.error('Discord client error:', error.message));
   client.on(Events.ShardError, (error) => console.error('Discord connection error:', error.message));
-  process.on('unhandledRejection', (error) => console.error('Unhandled promise rejection:', error));
+  process.on('unhandledRejection', (error) => {
+    console.error('Unhandled promise rejection:', error);
+    reportProblem('unhandled', `Ada error yang tidak tertangani: \`${String(error?.message ?? error).slice(0, 300)}\``);
+  });
+  process.on('uncaughtException', (error) => {
+    console.error('Uncaught exception:', error);
+    // Let systemd restart the bot; the crash DM is sent on the next start
+    setTimeout(() => process.exit(1), 1000);
+  });
 
   client.once('clientReady', async () => {
     console.log(`✅ Bot is ready! Logged in as ${client.user.tag}`);
@@ -84,6 +95,9 @@ async function main() {
     startHolidays(client);
     await startServerInfo(client);
     startStatusRotation(client);
+    await startMaintenance(client);
+    startMonthlyReport(client);
+    startWrapped(client);
   });
 
   client.on(Events.MessageCreate, async (message) => {
@@ -112,6 +126,7 @@ async function main() {
   async function shutdown(signal) {
     console.log(`🛑 ${signal} received, saving data...`);
     await saveActivity();
+    markCleanShutdown();
     client.destroy();
     process.exit(0);
   }

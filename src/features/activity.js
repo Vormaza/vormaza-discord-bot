@@ -100,14 +100,65 @@ function getLongTermStats(user, member) {
   return [data.allTime[user.id], data.months[monthKey].users[user.id]];
 }
 
+// Server-wide totals per month (monthly report) and per year (Wrapped)
+const emptyTotals = () => ({ messages: 0, voiceMinutes: 0, joins: 0, leaves: 0, channels: {}, hours: {} });
+
+function getMonthTotals(monthKey = getMonthKey()) {
+  data.months ??= {};
+  data.months[monthKey] ??= { users: {} };
+  data.months[monthKey].totals ??= emptyTotals();
+  return data.months[monthKey].totals;
+}
+
+function getYear(year = getMonthKey().slice(0, 4)) {
+  data.years ??= {};
+  data.years[year] ??= { users: {}, totals: emptyTotals(), songs: {}, userSongs: {} };
+  return data.years[year];
+}
+
+// Per-user yearly stats, with a per-month breakdown to find someone's most active month
+function getYearUser(user, member) {
+  const year = getYear();
+  const entry = year.users[user.id] ??= { name: '', messages: 0, voiceMinutes: 0, months: {} };
+  entry.name = getDisplayName(member, user);
+  const month = getMonthKey().slice(5);
+  entry.months[month] ??= { messages: 0, voiceMinutes: 0 };
+  return entry;
+}
+
 function addMessage(user, member, weekKey) {
   getUserStats(weekKey, user, member).messages += 1;
   for (const stats of getLongTermStats(user, member)) stats.messages += 1;
+  const yearUser = getYearUser(user, member);
+  yearUser.messages += 1;
+  yearUser.months[getMonthKey().slice(5)].messages += 1;
 }
 
 function addVoiceMinute(user, member, weekKey) {
   getUserStats(weekKey, user, member).voiceMinutes += 1;
   for (const stats of getLongTermStats(user, member)) stats.voiceMinutes += 1;
+  const yearUser = getYearUser(user, member);
+  yearUser.voiceMinutes += 1;
+  yearUser.months[getMonthKey().slice(5)].voiceMinutes += 1;
+  getMonthTotals().voiceMinutes += 1;
+  getYear().totals.voiceMinutes += 1;
+}
+
+// Joins and leaves (from welcome.js) for the monthly report and Wrapped
+function recordMemberChange(type) {
+  const key = type === 'join' ? 'joins' : 'leaves';
+  getMonthTotals()[key] += 1;
+  getYear().totals[key] += 1;
+  dirty = true;
+}
+
+// Songs requested with /musik (for Wrapped)
+function recordSongPlay(user, title) {
+  const year = getYear();
+  year.songs[title] = (year.songs[title] ?? 0) + 1;
+  year.userSongs[user.id] ??= {};
+  year.userSongs[user.id][title] = (year.userSongs[user.id][title] ?? 0) + 1;
+  dirty = true;
 }
 
 function getAllTimeStats(userId) {
@@ -152,9 +203,11 @@ function trackMessage(message) {
   const weekKey = getWeekKey(now);
   const { totals } = getWeek(weekKey);
   const hour = getWibParts(now).hour;
-  totals.messages += 1;
-  totals.channels[message.channelId] = (totals.channels[message.channelId] ?? 0) + 1;
-  totals.hours[hour] = (totals.hours[hour] ?? 0) + 1;
+  for (const t of [totals, getMonthTotals(), getYear().totals]) {
+    t.messages += 1;
+    t.channels[message.channelId] = (t.channels[message.channelId] ?? 0) + 1;
+    t.hours[hour] = (t.hours[hour] ?? 0) + 1;
+  }
   dirty = true;
 
   maybeWelcomeBack(message, now);
@@ -183,7 +236,7 @@ function trackVoiceMinute(client) {
     for (const member of humans.values()) {
       if (member.voice.selfDeaf || member.voice.serverDeaf) continue;
       addVoiceMinute(member.user, member, weekKey);
-      getWeek(weekKey).totals.voiceMinutes += 1;
+      getWeek(weekKey).totals.voiceMinutes += 1; // month/year totals are added in addVoiceMinute
       dirty = true;
       checkAchievements(client, member.user, member);
     }
@@ -448,6 +501,11 @@ async function announceWeek(client, weekKey) {
           });
 
         const topicsEmbed = await buildTopicsEmbed(channel, weekKey);
+        // Keep the topics for the yearly Wrapped summary
+        if (topicsEmbed) {
+          data.weeklyTopics ??= {};
+          data.weeklyTopics[weekKey] = topicsEmbed.data.description;
+        }
         await channel.send({
           content: `🏆 Selamat ${winner}, kamu **Member of the Week** minggu ini!`,
           embeds: [embed, buildRecapEmbed(weekKey, ranking), topicsEmbed].filter(Boolean),
@@ -601,6 +659,16 @@ module.exports = {
   getMotwStats,
   getAllTimeStats,
   getMotmWins,
+  recordMemberChange,
+  recordSongPlay,
+  getMonthKey,
+  getScore,
+  // raw data for the monthly report and Wrapped (read-only use)
+  getMonthData: (monthKey) => data.months?.[monthKey] ?? null,
+  getYearData: (year) => data.years?.[year] ?? null,
+  getHistory,
+  getMonthHistory: () => [...(data.monthHistory ?? [])],
+  getWeeklyTopics: () => ({ ...(data.weeklyTopics ?? {}) }),
   buildRecapEmbed,
   buildTopicsEmbed,
   getMonthRanking,

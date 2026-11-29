@@ -214,6 +214,13 @@ function rankBoard(board) {
     .sort((a, b) => b.points - a.points);
 }
 
+// Minigame points over a calendar year ("2026"), for Wrapped
+function getYearPoints(userId, year) {
+  return Object.entries(scoreData.months)
+    .filter(([monthKey]) => monthKey.startsWith(`${year}-`))
+    .reduce((sum, [, board]) => sum + (board[userId]?.points ?? 0), 0);
+}
+
 function getMinigameStats(userId) {
   return {
     monthPoints: scoreData.months[getMonthKey()]?.[userId]?.points ?? 0,
@@ -551,6 +558,7 @@ module.exports = {
   handleTriviaButton,
   startMinigames,
   getMinigameStats,
+  getYearPoints,
   addPoint,
   // exported for testing
   isCorrectAnswer,

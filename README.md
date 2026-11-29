@@ -46,7 +46,9 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Achievements**: badges in bronze, silver, and gold tiers, earned automatically from chat, voice, awards, minigames, and time in the server. **`/lencana`** shows them and the progress to the next tier.
 - **`/aktivitas`**: your score and the current standings for this week.
 - **`/halloffame`**: past Member of the Week winners.
-- **`/profil`**: a member profile card (joined date, birthday, activity, badges, achievements).
+- **`/profil`**: a member profile card rendered as an image (avatar, role, joined date, birthday, stats, streak, weekly progress, and badges).
+- **`/daily`** and **`/weekly`**: daily and weekly check-ins with streaks. Daily check-ins come with a playful AI "fortune", weekly ones show your week so far, and long streaks earn badges.
+- **YoiGan Wrapped**: **`/wrapped`** is your year in review (messages, voice hours, most active month, favorite song, awards, and an AI-given nickname). A server-wide Wrapped is posted in #general every 31 December at 20:00 WIB.
 - Spam-resistant scoring: at most 1 message counted per minute, and voice only counts when hanging out together (≥ 2 people, not deafened).
 
 ### 🎉 Community
@@ -70,6 +72,11 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **`/ingatkan`**: personal reminders (`30m`, `2j`, `20:00`, …).
 - **`/help`** and **`/ping`**.
 
+### 🛡️ For the owner
+- **Monthly report**: on the 1st of every month, the owner gets a DM with last month's numbers (members joined/left, messages, voice hours, busiest and quietest channels, busiest hour, top members, pending suggestions) plus an AI analysis with suggestions. **`/laporan`** *(admin)* shows the month so far.
+- **Automatic backups**: every night at 03:00 WIB all data is backed up to `data/backups/` (the last 14 are kept), and every Sunday the backup is sent to the owner by DM.
+- **Problem alerts**: the owner gets a DM if the bot crashed or stopped unexpectedly, the Claude API key or credit has a problem, or YouTube starts blocking music playback.
+
 ## 📋 Commands
 
 Command names are in Indonesian, since that's the server's main language.
@@ -87,6 +94,10 @@ Command names are in Indonesian, since that's the server's main language.
 | `/halloffame` | Past Member of the Week winners |
 | `/profil [member]` | Member profile card |
 | `/lencana [member]` | Achievements and progress |
+| `/daily` | Daily check-in, streak, and today's fortune |
+| `/weekly` | Weekly check-in, streak, and your week so far |
+| `/wrapped [member] [tahun]` | Year in review (YoiGan Wrapped) |
+| `/laporan` | Server report for the month so far *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |
@@ -106,6 +117,7 @@ Command names are in Indonesian, since that's the server's main language.
 - **[discord.js v14](https://discord.js.org)**: the Discord connection
 - **[Claude Haiku 5.5](https://www.anthropic.com/claude)** via the **[Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)**: every AI feature (chat, images, quiz questions, summaries, translation)
 - **[@discordjs/voice](https://github.com/discordjs/discord.js/tree/main/packages/voice)**, **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** & **[FFmpeg](https://ffmpeg.org)**: music playback
+- **[@napi-rs/canvas](https://github.com/Brooooooklyn/canvas)** with the **[Poppins](https://fonts.google.com/specimen/Poppins)** font (SIL Open Font License): the profile card image
 - **[Steam Store](https://store.steampowered.com) & [CheapShark](https://www.cheapshark.com)**: game price data
 - **Google's public Indonesian holiday calendar**: holiday dates
 - Simple JSON files in a `data/` folder for storage, no database server needed
@@ -150,7 +162,19 @@ bash deploy/setup.sh    # installs Node.js, FFmpeg, yt-dlp (auto-updated daily),
 | Restart | `sudo systemctl restart chatvm` |
 
 > [!IMPORTANT]
-> The `data/` folder holds activity stats, birthdays, scores, badges, suggestions, AFK statuses, events, reminders, and giveaways. Keep it on persistent storage and back it up. It is intentionally excluded from Git.
+> The `data/` folder holds activity stats, birthdays, scores, badges, streaks, suggestions, AFK statuses, events, reminders, and giveaways. Keep it on persistent storage. It is intentionally excluded from Git.
+
+### 💾 Backups & restore
+
+A compressed backup of every data file is written to `data/backups/chatvm-backup-YYYY-MM-DD.json.gz` each night (the last 14 are kept), and the owner receives one by DM every Sunday. To restore one:
+
+```bash
+sudo systemctl stop chatvm
+node scripts/restore-backup.js data/backups/chatvm-backup-2026-11-29.json.gz
+sudo systemctl start chatvm
+```
+
+The restore script keeps a `.before-restore` copy of every file it replaces.
 
 ## 📁 Project Structure
 
@@ -163,6 +187,8 @@ bash deploy/setup.sh    # installs Node.js, FFmpeg, yt-dlp (auto-updated daily),
 │   ├── storage.js        # JSON storage
 │   ├── time.js           # WIB (Jakarta time) helpers
 │   └── features/         # One file per feature (chat, games, activity, ...)
+├── assets/fonts/         # Poppins font for the profile card (OFL)
+├── scripts/              # restore-backup.js
 └── deploy/               # Server scripts & service
 ```
 

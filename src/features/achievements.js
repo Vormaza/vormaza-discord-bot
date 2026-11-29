@@ -22,6 +22,8 @@ const ACHIEVEMENTS = [
   { id: 'motm', emoji: '🗓️', name: 'Member of the Month', tiers: [1, 3, 6], stat: (s) => s.motmWins, format: (n) => `${n}x menang` },
   { id: 'quiz', emoji: '🧠', name: 'Otak Encer', tiers: [50, 250, 1000], stat: (s) => s.minigamePoints, format: (n) => `${formatNumber(n)} poin minigame` },
   { id: 'champ', emoji: '👑', name: 'Juara Minigame', tiers: [1, 3, 6], stat: (s) => s.championships, format: (n) => `${n}x juara bulanan` },
+  { id: 'daily', emoji: '📅', name: 'Absen Rajin', tiers: [7, 30, 100], stat: (s) => s.dailyBest, format: (n) => `streak ${n} hari` },
+  { id: 'weekly', emoji: '📆', name: 'Langganan Mingguan', tiers: [4, 12, 52], stat: (s) => s.weeklyBest, format: (n) => `streak ${n} minggu` },
   // Not announced: it comes from join dates, so many members would get it at once
   { id: 'loyal', emoji: '🎂', name: 'Setia di YoiGan', tiers: [1, 3, 5], stat: (s) => s.years, format: (n) => `${n} tahun`, silent: true },
 ];
@@ -43,6 +45,7 @@ function getStats(userId, member) {
   const games = require('./games');
   const allTime = activity.getAllTimeStats(userId);
   const minigames = games.getMinigameStats(userId);
+  const streaks = require('./streaks').getStreakStats(userId);
 
   let years = 0;
   if (member?.joinedTimestamp) {
@@ -58,6 +61,8 @@ function getStats(userId, member) {
     motmWins: activity.getMotmWins(userId),
     minigamePoints: minigames.allTimePoints,
     championships: minigames.championships,
+    dailyBest: streaks.dailyBest,
+    weeklyBest: streaks.weeklyBest,
     years,
   };
 }
@@ -147,4 +152,12 @@ async function handleLencana(interaction) {
   await interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 
-module.exports = { checkAchievements, getBadgeSummary, handleLencana, ACHIEVEMENTS, tierReached };
+// Best tier per achievement, for the profile card: [{ achievement, tier }]
+function getEarnedBadges(userId) {
+  const earned = new Set(data.earned[userId] ?? []);
+  return ACHIEVEMENTS
+    .map((achievement) => ({ achievement, tier: [2, 1, 0].find((t) => earned.has(`${achievement.id}:${t}`)) }))
+    .filter((b) => b.tier !== undefined);
+}
+
+module.exports = { checkAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };

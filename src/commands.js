@@ -28,6 +28,9 @@ const report = require('./features/report');
 const { handleAfk } = require('./features/afk');
 const { handleHariLibur } = require('./features/holidays');
 const songQuiz = require('./features/songQuiz');
+const { handleDaily, handleWeekly } = require('./features/streaks');
+const { handleWrapped } = require('./features/wrapped');
+const { handleLaporan } = require('./features/monthlyReport');
 const { MINIGAMES_CHANNEL_ID, BUMP_CHANNEL_ID, WELCOME_CHANNEL_ID } = require('./config');
 
 const categoryOption = (option) => option
@@ -82,6 +85,27 @@ const COMMAND_DEFINITIONS = [
     .addUserOption((option) => option
       .setName('member')
       .setDescription('Member lain (kosongkan untuk dirimu sendiri)')),
+  new SlashCommandBuilder()
+    .setName('daily')
+    .setDescription('Check-in harian: jaga streak dan dapat ramalan hari ini'),
+  new SlashCommandBuilder()
+    .setName('weekly')
+    .setDescription('Check-in mingguan: jaga streak dan lihat aktivitasmu minggu ini'),
+  new SlashCommandBuilder()
+    .setName('wrapped')
+    .setDescription('YoiGan Wrapped: rekap setahunmu di YoiGan')
+    .addUserOption((option) => option
+      .setName('member')
+      .setDescription('Member lain (kosongkan untuk dirimu sendiri)'))
+    .addIntegerOption((option) => option
+      .setName('tahun')
+      .setDescription('Tahun (default: tahun ini)')
+      .setMinValue(2026)
+      .setMaxValue(2100)),
+  new SlashCommandBuilder()
+    .setName('laporan')
+    .setDescription('Laporan server bulan ini (khusus admin)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
   new SlashCommandBuilder()
     .setName('halloffame')
     .setDescription('Daftar pemenang Member of the Week'),
@@ -397,6 +421,10 @@ async function handleHelp(interaction) {
         value: '`/profil` kartu profilmu. `/lencana` achievement dan progresnya (dapat otomatis dari chat, voice, dan minigame). `/halloffame` pemenang Member of the Week. Ada juga **Member of the Month** tiap tanggal 1.',
       },
       {
+        name: '🔥 /daily, /weekly & 🎁 /wrapped',
+        value: '`/daily` check-in harian (plus ramalan iseng) dan `/weekly` check-in mingguan. Jangan bolong biar streak-nya jalan dan dapat lencana. `/wrapped` rekap setahunmu di YoiGan; rekap server keluar tiap 31 Desember.',
+      },
+      {
         name: '💡 /saran & 🚩 Laporkan ke mod',
         value: '`/saran kirim` saranmu diposting di #feedback untuk di-vote. Klik kanan pesan → Apps → **Laporkan ke mod** untuk melapor diam-diam.',
       },
@@ -489,6 +517,10 @@ const COMMAND_HANDLERS = {
   tebaklagu: songQuiz.handleTebakLagu,
   afk: handleAfk,
   harilibur: handleHariLibur,
+  daily: handleDaily,
+  weekly: handleWeekly,
+  wrapped: handleWrapped,
+  laporan: handleLaporan,
 };
 
 async function registerCommands(client) {

@@ -1,6 +1,6 @@
 // Welcome new members and say goodbye when they leave (in #general)
 const { escapeMarkdown } = require('discord.js');
-const { WELCOME_CHANNEL_ID } = require('../config');
+const { WELCOME_CHANNEL_ID, YOIGAN_GUILD_ID } = require('../config');
 const { getRandomItem, getDisplayName } = require('../utils');
 
 // Welcome greetings (random). {user} is replaced with the new member's mention.
@@ -98,8 +98,14 @@ function getWelcomeChannel(member) {
   return channel?.guildId === member.guild.id ? channel : null;
 }
 
+// Joins/leaves feed the monthly report and Wrapped (YoiGan only)
+function recordChange(member, type) {
+  if (member.guild.id === YOIGAN_GUILD_ID) require('./activity').recordMemberChange(type);
+}
+
 async function handleMemberJoin(member) {
   if (member.user?.bot) return; // don't welcome bots added by admins
+  recordChange(member, 'join');
   try {
     const channel = getWelcomeChannel(member);
     if (!channel) return;
@@ -112,6 +118,7 @@ async function handleMemberJoin(member) {
 
 async function handleMemberLeave(member) {
   if (member.user?.bot) return;
+  recordChange(member, 'leave');
   try {
     const channel = getWelcomeChannel(member);
     if (!channel) return;

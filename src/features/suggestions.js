@@ -133,4 +133,9 @@ async function handleSaran(interaction) {
   return undefined;
 }
 
-module.exports = { handleSaran, STATUS_CHOICES };
+// For the monthly report: suggestions nobody has responded to yet
+function getPendingCount() {
+  return Object.values(data.items).filter((s) => s.status === 'menunggu').length;
+}
+
+module.exports = { handleSaran, STATUS_CHOICES, getPendingCount };

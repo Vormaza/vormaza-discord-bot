@@ -30,6 +30,7 @@ const {
   MUSIC_DEFAULT_VOLUME,
   MUSIC_IDLE_LEAVE_MS,
   MUSIC_EMPTY_LEAVE_MS,
+  YOIGAN_GUILD_ID,
 } = require('../config');
 const { getDisplayName, truncate } = require('../utils');
 
@@ -218,6 +219,10 @@ function createStream(state, track) {
       if (code === 0 || ytdlp.stoppedByBot) return;
       console.error('[music] yt-dlp failed:', errorText.trim().split('\n').pop());
       const blocked = /sign in|not a bot|confirm/i.test(errorText);
+      if (blocked) {
+        require('./maintenance').reportProblem('youtube-blocked',
+          'YouTube menolak permintaan dari server ("confirm you\'re not a bot"). `/musik` masih bisa pakai SoundCloud; YouTube biasanya pulih sendiri setelah beberapa jam.');
+      }
       state.textChannel.send(blocked
         ? `⚠️ YouTube sedang menolak permintaan dari server untuk **${truncate(track.title, 80)}**. Coba lagi nanti, atau pakai \`sumber: SoundCloud\`.`
         : `⚠️ **${truncate(track.title, 80)}** tidak bisa diputar, lanjut ke lagu berikutnya.`).catch(() => {});
@@ -310,8 +315,11 @@ async function playNext(state) {
     resource.volume.setVolume(state.volume / 100);
     state.resource = resource;
     state.player.play(resource);
-    // Don't re-announce the same song every time it loops
-    if (next !== previous) await announceNowPlaying(state);
+    // Don't re-announce (or re-count) the same song every time it loops
+    if (next !== previous) {
+      if (state.guildId === YOIGAN_GUILD_ID) require('./activity').recordSongPlay(next.requestedBy, next.title);
+      await announceNowPlaying(state);
+    }
   } catch (error) {
     console.error('[music] play failed:', error.message);
     await state.textChannel.send(`⚠️ Gagal memutar **${next.title}**, lanjut ke lagu berikutnya.`).catch(() => {});

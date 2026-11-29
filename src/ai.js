@@ -61,7 +61,19 @@ async function generateJson({ system, content, schema, maxTokens = 2048, effort 
   return JSON.parse(extractText(response));
 }
 
+// Problems the owner should hear about (DM), not just the log
+function alertOwner(key, text) {
+  require('./features/maintenance').reportProblem(key, text);
+}
+
 function logApiError(context, error) {
+  const billing = error instanceof Anthropic.APIError && /credit|billing|balance/i.test(error.message);
+  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
+    alertOwner('claude-auth', 'API key Claude ditolak (`ANTHROPIC_API_KEY` tidak valid atau dicabut). Semua fitur AI berhenti sampai key di server diganti.');
+  } else if (billing) {
+    alertOwner('claude-billing', `Claude API menolak karena masalah kredit/billing: \`${error.message.slice(0, 200)}\`. Cek saldo di Claude Console.`);
+  }
+
   if (error instanceof Anthropic.AuthenticationError) {
     console.error(`[${context}] Claude API Error: ANTHROPIC_API_KEY tidak valid`);
   } else if (error instanceof Anthropic.RateLimitError) {
