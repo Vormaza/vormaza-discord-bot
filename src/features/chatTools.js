@@ -171,7 +171,12 @@ function whoIsPlaying({ game }, { guild }) {
     .join('\n');
 }
 
+const memory = require('./memberMemory');
+
 const HANDLERS = {
+  // Memory tools only ever touch the person who sent the message, in this server
+  remember_fact: ({ fact }, { guild, member }) => memory.remember(guild.id, member.id, fact),
+  forget_fact: ({ fact }, { guild, member }) => memory.forgetFact(guild.id, member.id, fact),
   game_price: gamePrice,
   free_games: freeGames,
   upcoming_holidays: upcomingHolidays,
@@ -186,8 +191,10 @@ function createToolRunner(message) {
     const handler = HANDLERS[name];
     if (!handler) throw new Error(`Unknown tool ${name}`);
     console.log(`🛠️  Chat tool: ${name} ${JSON.stringify(input).slice(0, 100)}`);
-    return handler(input, { guild: message.guild, member: message.member });
+    return handler(input, { guild: message.guild, member: message.member ?? { id: message.author.id } });
   };
 }
+
+TOOLS.push(...memory.MEMORY_TOOLS);
 
 module.exports = { TOOLS, createToolRunner, embedToText, findMember };

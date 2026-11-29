@@ -127,6 +127,7 @@ async function handleMemberJoin(member) {
       fallback: () => buildWelcomeMessage('{user}', serverName),
     });
     await channel.send({ content: line.replace('{user}', `${member}`), allowedMentions: { users: [member.id] } });
+    sendWelcomeDm(member).catch((error) => console.error('Welcome DM failed:', error.message));
     console.log(`👋 Welcomed new member: ${member.user.tag}`);
   } catch (error) {
     console.error('Error sending welcome message:', error.message);
@@ -154,6 +155,32 @@ async function handleMemberLeave(member) {
   } catch (error) {
     console.error('Error sending goodbye message:', error.message);
   }
+}
+
+// A personal DM for new members: what the server is about, the key rules, and where to start.
+// Written by AI from this server's own info (rules, channels, self-roles). Skipped if DMs are closed.
+async function sendWelcomeDm(member) {
+  const { generateText } = require('../ai');
+  const { STYLE } = require('../aiWriter');
+  const info = require('./serverInfo').getServerInfo(member.guild.id);
+  if (!info) return;
+  const text = await generateText({
+    system: `Kamu ChatVM, bot server Discord "${member.guild.name}". Kamu mengirim DM sambutan ke member baru.
+${STYLE}
+
+TUGAS: tulis DM singkat (maksimal ~900 karakter):
+- Sapa singkat dan bilang kamu bot server ini (bukan admin).
+- 2-3 aturan paling penting dari <server_info>, singkat.
+- 3-4 channel yang cocok buat mulai (tulis persis kode channel dari <server_info>, contoh <#123>), masing-masing dengan alasan singkat.
+- Kalau ada self-roles, jelaskan singkat cara ambilnya.
+- Tutup dengan ajakan ngobrol (mention bot di server kalau ada yang mau ditanya).
+Pakai daftar pendek ("- ") supaya gampang dibaca. Jangan mengarang aturan atau channel yang tidak ada.`,
+    content: `<server_info>\n${info}\n</server_info>\n\nNama member baru: ${member.displayName}`,
+    maxTokens: 4096,
+  });
+  if (!text) return;
+  await member.send({ content: text.slice(0, 1900), allowedMentions: { parse: [] } });
+  console.log(`📨 Welcome DM sent to ${member.user.tag}`);
 }
 
 module.exports = { handleMemberJoin, handleMemberLeave, buildWelcomeMessage, buildGoodbyeMessage };

@@ -34,6 +34,7 @@ const { handleLaporan } = require('./features/monthlyReport');
 const { handleWishlist } = require('./features/wishlist');
 const { handleMabar, handleMabarButton } = require('./features/mabar');
 const { handleConfess } = require('./features/confessions');
+const { handleIngatan } = require('./features/memberMemory');
 const { handleGuardButton } = require('./features/guard');
 const { getSetting } = require('./guildSettings');
 const { handlePengaturan, CHANNEL_CHOICES, ROLE_CHOICES } = require('./features/settingsCommand');
@@ -62,6 +63,18 @@ const COMMAND_DEFINITIONS = [
     .setName('tebak')
     .setDescription('Main tebak-tebakan: ketik jawaban di chat (di #minigames)')
     .addStringOption(categoryOption),
+  new SlashCommandBuilder()
+    .setName('tebakemoji')
+    .setDescription('Tebak judul/nama dari emoji: ketik jawaban di chat (di #minigames)')
+    .addStringOption((option) => option
+      .setName('kategori')
+      .setDescription('Kategori (kosongkan untuk acak)')
+      .addChoices(...games.EMOJI_CATEGORY_CHOICES)),
+  new SlashCommandBuilder()
+    .setName('ingatan')
+    .setDescription('Lihat atau hapus hal yang ChatVM ingat tentang kamu di server ini')
+    .addSubcommand((sub) => sub.setName('lihat').setDescription('Lihat yang aku ingat tentang kamu'))
+    .addSubcommand((sub) => sub.setName('hapus').setDescription('Hapus semua yang aku ingat tentang kamu')),
   new SlashCommandBuilder()
     .setName('trivia')
     .setDescription('Main trivia pilihan ganda (di #minigames)')
@@ -527,7 +540,7 @@ async function handleHelp(interaction) {
     .addFields(
       {
         name: '💬 Ngobrol',
-        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel server ini.',
+        value: 'Mention aku atau reply pesanku. Aku ingat obrolan terakhir di channel, bisa lihat gambar, dan paham aturan, role, serta channel server ini. Cerita soal dirimu (game favorit, rank, dll.) dan aku ingat buat obrolan berikutnya. Cek atau hapus pakai `/ingatan`.',
       },
       {
         name: '🪪 /profil, 🏅 /lencana & 🏛️ /halloffame',
@@ -559,7 +572,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎮 Minigame',
-        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/trivia\` pilihan ganda pakai tombol\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nJuara bulanan diumumkan tiap tanggal 1.`,
+        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/tebakemoji\` tebak judul film, game, lagu, dll. dari emoji\n\`/trivia\` pilihan ganda pakai tombol\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nTiap jam 19.00 WIB ada **pertanyaan harian** (+3 poin). Juara bulanan diumumkan tiap tanggal 1.`,
       },
       {
         name: '🌐 Klik kanan pesan → Apps',
@@ -591,7 +604,11 @@ async function handleHelp(interaction) {
       },
       {
         name: '👋 Sambutan',
-        value: `Member baru disambut dan member yang keluar dipamitin di ${general}. Admin mengatur channel-channel ini di \`/pengaturan\`.`,
+        value: `Member baru disambut di ${general} dan dapat DM perkenalan singkat soal server. Member yang keluar dipamitin. Admin mengatur channel-channel ini di \`/pengaturan\`.`,
+      },
+      {
+        name: '📰 Berita game mingguan',
+        value: `Tiap Sabtu jam 10.00 WIB aku kirim rangkuman berita game minggu itu (plus bocoran dan rumor yang belum pasti) di ${channel('newsChannelId', '#discussion')}.`,
       },
       { name: '🏓 /ping', value: 'Cek aku masih hidup atau tidak.' },
     )
@@ -613,6 +630,8 @@ const COMMAND_HANDLERS = {
   ping: handlePing,
   rangkum: handleRangkum,
   tebak: games.startTebak,
+  tebakemoji: games.startTebakEmoji,
+  ingatan: handleIngatan,
   trivia: games.startTrivia,
   skor: games.showScores,
   aktivitas: handleAktivitas,
@@ -697,4 +716,4 @@ async function handleInteraction(interaction) {
   }
 }
 
-module.exports = { registerCommands, handleInteraction };
+module.exports = { registerCommands, handleInteraction, COMMAND_DEFINITIONS, handleHelp };

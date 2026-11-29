@@ -36,6 +36,7 @@ const { startMabar } = require('./src/features/mabar');
 const { startChatStarter, noteMessage } = require('./src/features/chatStarter');
 const { startGuard, handleGuardMessage, handleGuardJoin } = require('./src/features/guard');
 const { flushAchievements } = require('./src/features/achievements');
+const { startGameNews } = require('./src/features/gameNews');
 const { flushWrites } = require('./src/storage');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
@@ -113,6 +114,7 @@ async function main() {
       freeGames: () => startFreeGames(client),
       wishlist: () => startWishlist(client),
       chatStarter: () => startChatStarter(client),
+      gameNews: () => startGameNews(client),
     };
     for (const [name, start] of Object.entries(starters)) {
       Promise.resolve()

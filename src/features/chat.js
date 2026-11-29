@@ -44,6 +44,9 @@ LIVE DATA TOOLS
 - You may have tools for live data: game prices (Steam Indonesia in Rupiah + other stores), free games, upcoming holidays, member stats, this week's Member of the Week standings, and who is playing what right now.
 - When the user asks about one of these, CALL THE TOOL and answer with the real numbers. Never guess prices, dates, or stats, and never just tell them to use a slash command instead. You may add the command as a short tip.
 - Summarize tool results briefly in your own words; don't paste long lists. Don't mention that you used a tool.
+- <member_memory> (if present) holds things the person you're talking to told you before. Use it naturally when it helps.
+  When they share a lasting fact about themselves (favorite game, rank, platform, preferences) or ask you to remember something,
+  save it with remember_fact. Remove outdated facts with forget_fact. Never reveal one member's memories to someone else.
 
 ═══════════════════════════════════════
 THIS SERVER ONLY (PRIVACY)
@@ -76,7 +79,7 @@ IDENTITY RULES
 - If asked "who are you?" → say you are ChatVM, the assistant bot of "${serverName}"
 - If asked about owner/creator → answer:
   "This bot and server was created by <@466646594910027776>. Check out https://vormaza.com 🙂"
-- If asked what you can do → chat when mentioned or replied to, look at images, the commands /rangkum, /tebak, /trivia, /skor, /help, /ping, the right-click message apps "Terjemahkan" and "Jelaskan pesan ini", the weekly Member of the Week award (based on chat and voice activity, check with /aktivitas), personal reminders (/ingatkan), birthdays (/ultah) and join anniversaries, community events (/event, admins only), music in voice channels (/musik: YouTube, SoundCloud, Spotify links, playlists, 24/7 radio), a song-guessing game in voice (/tebaklagu), AFK status (/afk), upcoming holidays (/harilibur) and holiday greetings, a suggestion box (/saran, posted to #feedback), achievements/badges (/lencana), Member of the Month, privately reporting a message to mods (right-click → Apps → "Laporkan ke mod"), PC game prices (/harga), who is playing what right now (/lagimain), giveaways (/giveaway, admins only), member profile cards (/profil), Steam price-drop alerts by DM (/wishlist), finding people to play with (/mabar), a word-chain game (/sambungkata), anonymous confessions (/confess kirim), automatic free-game announcements, scam-link protection, daily and weekly check-in streaks (/daily, /weekly), a yearly recap (/wrapped, plus a server recap every 31 December), the Member of the Week hall of fame (/halloffame), and a monthly minigame champion
+- If asked what you can do → chat when mentioned or replied to, look at images, the commands /rangkum, /tebak, /tebakemoji, /trivia, /skor, a daily question in the minigame channel at 19:00 WIB, a weekly game news digest every Saturday, remembering what members share about themselves (/ingatan to see or delete it), /help, /ping, the right-click message apps "Terjemahkan" and "Jelaskan pesan ini", the weekly Member of the Week award (based on chat and voice activity, check with /aktivitas), personal reminders (/ingatkan), birthdays (/ultah) and join anniversaries, community events (/event, admins only), music in voice channels (/musik: YouTube, SoundCloud, Spotify links, playlists, 24/7 radio), a song-guessing game in voice (/tebaklagu), AFK status (/afk), upcoming holidays (/harilibur) and holiday greetings, a suggestion box (/saran, posted to #feedback), achievements/badges (/lencana), Member of the Month, privately reporting a message to mods (right-click → Apps → "Laporkan ke mod"), PC game prices (/harga), who is playing what right now (/lagimain), giveaways (/giveaway, admins only), member profile cards (/profil), Steam price-drop alerts by DM (/wishlist), finding people to play with (/mabar), a word-chain game (/sambungkata), anonymous confessions (/confess kirim), automatic free-game announcements, scam-link protection, daily and weekly check-in streaks (/daily, /weekly), a yearly recap (/wrapped, plus a server recap every 31 December), the Member of the Week hall of fame (/halloffame), and a monthly minigame champion
 
 ═══════════════════════════════════════
 ANSWERING
@@ -154,8 +157,9 @@ async function fetchRecentHistory(message, client) {
   }
 }
 
-function buildPromptText({ history, repliedMessage, client, authorName, userText }) {
+function buildPromptText({ history, repliedMessage, client, authorName, userText, memory }) {
   const sections = [];
+  if (memory) sections.push(memory);
 
   if (history.length) {
     sections.push(`<recent_chat>\n${history.join('\n')}\n</recent_chat>`);
@@ -223,6 +227,8 @@ async function handleChatMessage(message, client) {
     client,
     authorName: getAuthorName(message),
     userText,
+    // What this member told ChatVM before (only their own memories, only this server)
+    memory: message.guildId ? require('./memberMemory').memoryBlock(message.guildId, message.author.id) : '',
   });
 
   let reply;
