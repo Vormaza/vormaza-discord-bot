@@ -268,7 +268,7 @@ async function handleHarga(interaction) {
 
     const embed = found?.embed;
     if (!embed) {
-      await interaction.editReply(`Game **${query}** tidak ditemukan. Coba tulis judulnya dalam bahasa Inggris atau lebih lengkap.`);
+      await interaction.editReply({ content: `Game **${query}** tidak ditemukan. Coba tulis judulnya dalam bahasa Inggris atau lebih lengkap.`, allowedMentions: { parse: [] } });
       return;
     }
     const advice = await buyAdvice(embed, interaction.guild?.name ?? 'Discord');

@@ -38,7 +38,7 @@ async function handleLagiMain(interaction) {
     const players = matches.flatMap(([name, list]) => list.map((p) => ({ ...p, game: name })));
 
     if (!players.length) {
-      await interaction.reply(`Lagi tidak ada yang main **${query}** sekarang. Coba ajak pakai mention role atau di voice 🎮`);
+      await interaction.reply({ content: `Lagi tidak ada yang main **${query}** sekarang. Coba ajak pakai mention role atau di voice 🎮`, allowedMentions: { parse: [] } });
       return;
     }
 

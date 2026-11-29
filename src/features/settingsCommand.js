@@ -9,6 +9,11 @@ const CHANNEL_CHOICES = Object.entries(CHANNEL_SETTINGS).map(([value, name]) => 
 const ROLE_CHOICES = Object.entries(ROLE_SETTINGS).map(([value, name]) => ({ name, value }));
 const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 
+// The reply is deferred (ephemeral) before any handler runs, so every answer edits it
+function send(interaction, { flags, ...payload }) {
+  return interaction.editReply(payload);
+}
+
 async function handleView(interaction) {
   const settings = getSettings(interaction.guildId);
   const line = (key, label, format) => `**${label}**\n${settings[key] ? format(settings[key]) : '— belum diatur / dimatikan'}`;
@@ -21,29 +26,29 @@ async function handleView(interaction) {
     .setTitle(`⚙️ Pengaturan ChatVM — ${interaction.guild.name}`)
     .setDescription(lines.join('\n\n'))
     .setFooter({ text: 'Fitur yang mengirim pesan otomatis hanya jalan kalau channel-nya sudah diatur. Data tiap server terpisah.' });
-  await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+  await send(interaction, { embeds: [embed], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 }
 
 async function handleChannel(interaction) {
   const key = interaction.options.getString('jenis');
   const channel = interaction.options.getChannel('channel');
   if (channel && !TEXT_CHANNEL_TYPES.includes(channel.type)) {
-    await interaction.reply({ content: 'Pilih channel teks ya.', flags: MessageFlags.Ephemeral });
+    await send(interaction, { content: 'Pilih channel teks ya.', flags: MessageFlags.Ephemeral });
     return;
   }
   // The rules channel is read by the AI and quoted in public replies, so it must be public itself
   if (channel && key === 'rulesChannelId'
     && !channel.permissionsFor(interaction.guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel)) {
-    await interaction.reply({ content: 'Channel rules harus bisa dilihat semua member (@everyone), karena isinya dipakai AI untuk menjawab di depan umum.', flags: MessageFlags.Ephemeral });
+    await send(interaction, { content: 'Channel rules harus bisa dilihat semua member (@everyone), karena isinya dipakai AI untuk menjawab di depan umum.', flags: MessageFlags.Ephemeral });
     return;
   }
   if (channel && !channel.permissionsFor(interaction.guild.members.me)?.has(['ViewChannel', 'SendMessages'])) {
-    await interaction.reply({ content: `Aku belum bisa melihat atau mengirim pesan di ${channel}. Tambahkan izinnya dulu ya.`, flags: MessageFlags.Ephemeral });
+    await send(interaction, { content: `Aku belum bisa melihat atau mengirim pesan di ${channel}. Tambahkan izinnya dulu ya.`, flags: MessageFlags.Ephemeral });
     return;
   }
   await setSetting(interaction.guildId, key, channel?.id ?? null);
   if (key === 'rulesChannelId') refreshServerInfo(interaction.client).catch(() => {});
-  await interaction.reply({
+  await send(interaction, {
     content: channel ? `✅ **${CHANNEL_SETTINGS[key]}** sekarang ${channel}.` : `🗑️ **${CHANNEL_SETTINGS[key]}** dimatikan. Atur lagi channel-nya untuk menyalakan.`,
     flags: MessageFlags.Ephemeral,
   });
@@ -70,11 +75,11 @@ async function handleRole(interaction) {
   const role = interaction.options.getRole('role');
   const problem = role ? await roleProblem(interaction, key, role) : null;
   if (problem) {
-    await interaction.reply({ content: `⚠️ ${problem}`, flags: MessageFlags.Ephemeral });
+    await send(interaction, { content: `⚠️ ${problem}`, flags: MessageFlags.Ephemeral });
     return;
   }
   await setSetting(interaction.guildId, key, role?.id ?? null);
-  await interaction.reply({
+  await send(interaction, {
     content: role ? `✅ **${ROLE_SETTINGS[key]}** sekarang ${role}.` : `🗑️ **${ROLE_SETTINGS[key]}** dimatikan.`,
     flags: MessageFlags.Ephemeral,
     allowedMentions: { parse: [] },
@@ -88,6 +93,8 @@ async function handlePengaturan(interaction) {
     await interaction.reply({ content: 'Cuma admin (izin Manage Server) yang bisa mengubah pengaturan.', flags: MessageFlags.Ephemeral });
     return undefined;
   }
+  // Some checks (like loading all members for the MOTW role) take a moment: answer "thinking" first
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const sub = interaction.options.getSubcommand();
   if (sub === 'lihat') return handleView(interaction);
   if (sub === 'channel') return handleChannel(interaction);

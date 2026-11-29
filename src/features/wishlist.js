@@ -68,7 +68,7 @@ async function handleAdd(interaction) {
   const targetRupiah = interaction.options.getInteger('target');
   const game = await findSteamGame(query);
   if (!game) {
-    await interaction.editReply(`Game **${query}** tidak ketemu di Steam. Wishlist cuma bisa untuk game yang dijual di Steam.`);
+    await interaction.editReply({ content: `Game **${query}** tidak ketemu di Steam. Wishlist cuma bisa untuk game yang dijual di Steam.`, allowedMentions: { parse: [] } });
     return;
   }
   if (list.some((item) => item.appId === game.id)) {

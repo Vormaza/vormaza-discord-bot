@@ -4,7 +4,7 @@
 const { ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { createGuildStore } = require('../storage');
 const { generateText, logApiError } = require('../ai');
-const { OWNER_ID } = require('../config');
+const { OWNER_ID, YOIGAN_GUILD_ID, AI_MONTHLY_BUDGET_USD } = require('../config');
 const { allGuildIds } = require('../guildSettings');
 const { getWibParts, formatMonthKey } = require('../time');
 const activity = require('./activity');
@@ -66,6 +66,15 @@ function collectStats(client, guildId, monthKey) {
   };
 }
 
+// Claude spend for the month (whole bot), shown once in YoiGan's report
+function aiSpendField(monthKey) {
+  const spend = require('../aiLimits').getMonthSpend(monthKey);
+  const value = spend
+    ? `~USD ${spend.usd.toFixed(2)} dari batas USD ${AI_MONTHLY_BUDGET_USD} (${spend.requests.toLocaleString('id-ID')} permintaan AI, semua server)`
+    : 'Belum ada data';
+  return { name: '🤖 Pemakaian Claude', value };
+}
+
 async function buildReport(client, guildId, monthKey, { monthToDate = false } = {}) {
   const stats = collectStats(client, guildId, monthKey);
   const serverName = client.guilds.cache.get(guildId)?.name ?? 'Server';
@@ -108,6 +117,7 @@ async function buildReport(client, guildId, monthKey, { monthToDate = false } = 
         inline: true,
       },
       { name: '💡 Saran member', value: `${stats.pendingSuggestions} saran menunggu tanggapan (\`/saran tanggapi\`)` },
+      ...(guildId === YOIGAN_GUILD_ID ? [aiSpendField(monthKey)] : []),
     )
     .setFooter({ text: 'Data server ini saja • hanya kamu yang menerima laporan ini' });
 
@@ -115,7 +125,7 @@ async function buildReport(client, guildId, monthKey, { monthToDate = false } = 
     const analysis = await generateText({
       system: analysisPrompt(serverName),
       content: JSON.stringify({ ...stats, topMembers: stats.topMembers.map((m) => ({ name: m.name, score: m.score })) }),
-      maxTokens: 1024,
+      maxTokens: 4096,
     });
     if (analysis) embed.addFields({ name: '🤖 Analisis', value: analysis.slice(0, 1024) });
   } catch (error) {

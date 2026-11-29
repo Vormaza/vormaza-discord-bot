@@ -21,6 +21,16 @@ function extractText(response) {
     .trim();
 }
 
+// Text of a response. If it hit the token ceiling (rare: the ceilings are generous), cut it back to the
+// last complete sentence so nothing is ever posted half-finished.
+function finishText(response) {
+  const text = extractText(response);
+  if (response.stop_reason !== 'max_tokens') return text;
+  const end = Math.max(...['. ', '! ', '? ', '.\n', '!\n', '?\n', '\n\n'].map((m) => text.lastIndexOf(m)));
+  if (end > text.length * 0.3) return text.slice(0, end + 1).trim();
+  throw new Error('Claude response was cut off (max_tokens)');
+}
+
 async function createMessage({ system, content, maxTokens, effort, format, cacheSystem }) {
   const outputConfig = { effort };
   if (format) outputConfig.format = format;
@@ -43,9 +53,10 @@ async function createMessage({ system, content, maxTokens, effort, format, cache
 }
 
 // Free-form text reply. `content` is a string or an array of content blocks (text/images).
-async function generateText({ system, content, maxTokens = 1024, effort = 'low', cacheSystem = false }) {
+// The default ceiling is generous; you only pay for what is actually written.
+async function generateText({ system, content, maxTokens = 4096, effort = 'low', cacheSystem = false }) {
   const response = await createMessage({ system, content, maxTokens, effort, cacheSystem });
-  return extractText(response);
+  return finishText(response);
 }
 
 // Reply that is guaranteed to match a JSON schema (structured outputs)
@@ -67,7 +78,7 @@ async function generateJson({ system, content, schema, maxTokens = 2048, effort 
 // Text reply where Claude may call tools first (e.g. look up a game price), up to `maxRounds` times.
 // runTool(name, input) returns a string (or throws; the error text is passed back to Claude).
 async function generateWithTools({
-  system, content, tools, runTool, onToolUse, maxTokens = 1024, effort = 'low', cacheSystem = false, maxRounds = 3,
+  system, content, tools, runTool, onToolUse, maxTokens = 8192, effort = 'low', cacheSystem = false, maxRounds = 3,
 }) {
   const messages = [{ role: 'user', content }];
   const systemBlocks = cacheSystem ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
@@ -87,7 +98,7 @@ async function generateWithTools({
     recordUsage(response.usage);
 
     if (response.stop_reason === 'refusal') throw new AIRefusalError();
-    if (response.stop_reason !== 'tool_use') return extractText(response);
+    if (response.stop_reason !== 'tool_use') return finishText(response);
 
     messages.push({ role: 'assistant', content: response.content });
     const calls = response.content.filter((block) => block.type === 'tool_use');

@@ -45,7 +45,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 
 ### 🏆 Awards & activity
 - **Member of the Week**: every Monday at 00:00 WIB, the most active member in chat and voice is announced and gets a special role, together with a **server recap** and an **AI summary of the week's topics**.
-- **Member of the Month**: announced on the 1st of every month.
+- **Member of the Month**: announced on the 1st of every month, with a monthly recap (messages, voice, new members, busiest channel and hour, compared with last month), a short AI comment, and what the server talked about.
 - **Achievements**: badges in bronze, silver, and gold tiers, earned automatically from chat, voice, awards, minigames, and time in the server. **`/lencana`** shows them and the progress to the next tier.
 - **`/aktivitas`**: your score and the current standings for this week.
 - **`/halloffame`**: past Member of the Week winners.
@@ -75,7 +75,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **`/mabar`**: find people to play with. A card with **Ikut** (join) / **Keluar** (leave) / **Tutup** (close) buttons pings everyone when the group is full and again at the start time.
 - **`/wishlist`**: save Steam games and get a DM when the Steam Indonesia price drops (any discount, or below your own target price).
 - **Free games**: games that are free to keep on Epic, Steam, and GOG are announced in #general automatically, with a short Indonesian blurb written by AI.
-- **`/confess`**: anonymous confessions posted to #confessions (no links or pings). Claude holds back threats, doxxing, and harassment before they're posted; admins can look up the sender of a rule-breaking confession.
+- **`/confess`**: anonymous confessions posted straight to #confessions (no links or pings). Admins can look up the sender of a rule-breaking confession.
 - **`/ingatkan`**: personal reminders. Times can be written naturally (`30m`, `20:00`, `besok jam 7 malam`, `sabtu depan`), and `/mabar` and `/event` understand them too.
 - **`/help`** and **`/ping`**.
 
@@ -88,7 +88,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 ### 🛡️ For the owner
 - **Monthly report**: on the 1st of every month, the owner gets a DM with last month's numbers (members joined/left, messages, voice hours, busiest and quietest channels, busiest hour, top members, pending suggestions) plus an AI analysis with suggestions. **`/laporan`** *(admin)* shows the month so far.
 - **Automatic backups**: every night at 03:00 WIB all data is backed up to `data/backups/` (the last 14 are kept), and every Sunday the backup is sent to the owner by DM.
-- **AI budget**: members can use the AI freely; a monthly budget (just under the API credit) and a high daily safety net pause AI features only if estimated spend runs away, and the owner gets a DM. Optional per-member limits can be switched on in [`src/config.js`](src/config.js).
+- **AI budget**: members can use the AI freely; a monthly budget (just under the API credit) and a high daily safety net pause AI features only if estimated spend runs away, and the owner gets a DM. The owner is also warned when the month's spend nears the budget or jumps suddenly within hours or days, and the monthly report shows the month's AI spend. Optional per-member limits can be switched on in [`src/config.js`](src/config.js).
 - **Problem alerts**: the owner gets a DM if the bot crashed or stopped unexpectedly, the Claude API key or credit has a problem, or YouTube starts blocking music playback.
 
 ## 📋 Commands

@@ -208,7 +208,7 @@ async function buildServerWrapped(client, guildId, year) {
         weeklyTopics: topics.map((t) => truncate(t, 600)).slice(-52),
       }),
       schema: { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'], additionalProperties: false },
-      maxTokens: 1024,
+      maxTokens: 4096,
       effort: 'low',
     });
     if (summary) embed.setDescription(truncate(summary, 1500));

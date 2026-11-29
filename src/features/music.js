@@ -75,14 +75,43 @@ function isUrl(text) {
 
 // Private, loopback, link-local and cloud-metadata addresses: a member's link must never make the
 // server fetch these (it would let them poke at the VPS's own network)
+// "::ffff:a9fe:a9fe" (IPv4-mapped IPv6 in hex) -> "169.254.169.254"
+function unmapIpv4(address) {
+  const ip = address.toLowerCase().replace(/^\[|\]$/g, '');
+  const dotted = ip.match(/^(?:0:0:0:0:0|:):ffff:(\d+\.\d+\.\d+\.\d+)$/) ?? ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) return dotted[1];
+  const hex = ip.match(/^(?:0:0:0:0:0|:):ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hex) {
+    const a = parseInt(hex[1], 16);
+    const b = parseInt(hex[2], 16);
+    return `${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`;
+  }
+  return ip;
+}
+
 function isPrivateAddress(address) {
-  const ip = address.replace(/^::ffff:/i, '');
+  const ip = unmapIpv4(address);
   if (/^(0|10|127)\./.test(ip)) return true;
+  if (/^198\.1[89]\./.test(ip)) return true; // benchmarking
+  const first = Number(ip.split('.')[0]);
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(ip) && first >= 224) return true; // multicast and reserved
   if (/^169\.254\./.test(ip) || /^192\.168\./.test(ip)) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
   if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true; // carrier-grade NAT
-  if (ip === '::1' || ip === '::' || /^f[cd]/i.test(ip) || /^fe[89ab]/i.test(ip)) return true;
+  if (ip === '::1' || ip === '::' || /^f[cd]/i.test(ip) || /^fe[89ab]/i.test(ip) || /^ff/i.test(ip)) return true;
   return false;
+}
+
+// Follows redirects ourselves (max 5), checking every hop, so a public link can't bounce to an internal one
+async function resolvePublicUrl(text) {
+  let url = await assertPublicUrl(text);
+  for (let hop = 0; hop < 5; hop++) {
+    const response = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) }).catch(() => null);
+    const location = response && response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+    if (!location) return url;
+    url = await assertPublicUrl(new URL(location, url).href);
+  }
+  throw new Error('Link itu terlalu banyak redirect.');
 }
 
 // Throws if a link isn't a public http(s) address
@@ -182,6 +211,7 @@ async function resolveTracks(query, source, requestedBy) {
   if (!isUrl(query)) return search(query, source, requestedBy);
 
   const url = await assertPublicUrl(query);
+  const known = /(^|\.)(youtube\.com|youtu\.be|soundcloud\.com|spotify\.com|bandcamp\.com|twitch\.tv)$/i.test(url.hostname);
   if (url.hostname === 'open.spotify.com') {
     if (/^\/(intl-\w+\/)?track\//.test(url.pathname)) {
       return search(await spotifyToSearch(url.href), source, requestedBy);
@@ -190,18 +220,25 @@ async function resolveTracks(query, source, requestedBy) {
   }
 
   try {
-    const info = await runYtDlp(['--flat-playlist', '--playlist-end', String(MUSIC_MAX_PLAYLIST), '--', url.href]);
-    if (info.entries) {
-      return info.entries
-        .filter((e) => e.url)
-        .map((e) => toTrack(e, requestedBy));
+    // Unknown sites: resolve redirects ourselves first, so yt-dlp only ever sees a checked public address
+    const target = known ? url : await resolvePublicUrl(url.href);
+    const info = await runYtDlp(['--flat-playlist', '--playlist-end', String(MUSIC_MAX_PLAYLIST), '--', target.href]);
+    const tracks = (info.entries ? info.entries.filter((e) => e.url) : [info]).map((e) => toTrack(e, requestedBy));
+    if (known) return tracks;
+    // Playlist entries from an unknown site could point anywhere: keep only public ones
+    const safe = [];
+    for (const track of tracks) {
+      if (await assertPublicUrl(track.url).then(() => true).catch(() => false)) safe.push(track);
     }
-    return [toTrack(info, requestedBy)];
+    if (!safe.length) throw new Error('Link itu tidak bisa diputar.');
+    return safe;
   } catch (error) {
     // Not a page yt-dlp knows: treat it as a direct audio stream (internet radio)
+    if (error.message === 'Link itu tidak bisa diputar.' || error.message.startsWith('Link itu terlalu')) throw error;
+    const stream = await resolvePublicUrl(url.href);
     return [{
-      title: url.hostname,
-      url: url.href,
+      title: stream.hostname,
+      url: stream.href,
       duration: null,
       isLive: true,
       source: SOURCE_LABELS.direct,
@@ -378,10 +415,23 @@ function destroyState(guildId) {
   }
 }
 
+// While a server's player is being set up, others wait for the same one (no second player)
+const pendingStates = new Map(); // guildId -> Promise<state>
+
 async function getOrCreateState(interaction, voiceChannel) {
   const existing = states.get(interaction.guildId);
   if (existing) return existing;
+  if (pendingStates.has(interaction.guildId)) return pendingStates.get(interaction.guildId);
+  const pending = createState(interaction, voiceChannel);
+  pendingStates.set(interaction.guildId, pending);
+  try {
+    return await pending;
+  } finally {
+    pendingStates.delete(interaction.guildId);
+  }
+}
 
+async function createState(interaction, voiceChannel) {
   const connection = joinVoiceChannel({
     channelId: voiceChannel.id,
     guildId: interaction.guildId,
@@ -591,7 +641,7 @@ async function handleMusik(interaction) {
       state.player.stop(true);
       break;
     case 'stop':
-      await interaction.reply(`⏹️ ${who} menghentikan musik. Sampai jumpa! 👋`);
+      await interaction.reply({ content: `⏹️ ${who} menghentikan musik. Sampai jumpa! 👋`, allowedMentions: { parse: [] } });
       destroyState(interaction.guildId);
       break;
     case 'jeda':
@@ -658,7 +708,7 @@ async function handleMusicButton(interaction) {
     state.player.stop(true);
   } else if (action === 'stop') {
     await interaction.update({ components: [] });
-    await state.textChannel.send(`⏹️ ${getDisplayName(interaction.member, interaction.user)} menghentikan musik. 👋`).catch(() => {});
+    await state.textChannel.send({ content: `⏹️ ${getDisplayName(interaction.member, interaction.user)} menghentikan musik. 👋`, allowedMentions: { parse: [] } }).catch(() => {});
     destroyState(interaction.guildId);
   }
 }

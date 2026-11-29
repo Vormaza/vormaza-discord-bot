@@ -189,18 +189,16 @@ async function handleCancel(interaction) {
   }
 
   const [event] = data.items.splice(index, 1);
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral }); // the cleanup below can be slow
   await save();
 
   if (event.scheduledEventId) {
     await interaction.guild.scheduledEvents.delete(event.scheduledEventId).catch(() => {});
   }
   const channel = await interaction.client.channels.fetch(event.channelId).catch(() => null);
-  await channel?.send(`❌ Acara **${event.title}** dibatalkan.`).catch(() => {});
+  await channel?.send({ content: `❌ Acara **${event.title}** dibatalkan.`, allowedMentions: { parse: [] } }).catch(() => {});
 
-  await interaction.reply({
-    content: `🗑️ Acara \`#${event.id}\` **${event.title}** dibatalkan.`,
-    flags: MessageFlags.Ephemeral,
-  });
+  await interaction.editReply(`🗑️ Acara \`#${event.id}\` **${event.title}** dibatalkan.`);
 }
 
 async function handleEvent(interaction) {

@@ -2,7 +2,7 @@
 // member in the server's general channel every Monday 00:00 WIB (when Sunday turns into Monday).
 // Also Member of the Month, monthly/yearly totals (reports, Wrapped), and "welcome back".
 // Every server has its own data in data/guilds/<id>/activity.json; nothing is shared between servers.
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, PermissionFlagsBits } = require('discord.js');
 const { createGuildStore } = require('../storage');
 const { getSetting, getGuildChannel, allGuildIds } = require('../guildSettings');
 const { getDisplayName, getAuthorName, describeMessage, getRandomItem } = require('../utils');
@@ -266,7 +266,17 @@ function getTopKey(counts) {
   return entries.sort((a, b) => b[1] - a[1])[0];
 }
 
-function buildRecapEmbed(guildId, weekKey, ranking) {
+// Message counts of channels everyone can see (staff-only channels are never named publicly)
+function publicChannelCounts(counts, guild) {
+  if (!guild) return counts;
+  const everyone = guild.roles.everyone;
+  return Object.fromEntries(Object.entries(counts ?? {}).filter(([id]) => {
+    const channel = guild.channels.cache.get(id);
+    return channel?.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel);
+  }));
+}
+
+function buildRecapEmbed(guildId, weekKey, ranking, guild = null) {
   const totals = getWeek(store.get(guildId), weekKey).totals;
   const lines = [
     `💬 **${totals.messages.toLocaleString('id-ID')}** pesan`,
@@ -274,7 +284,7 @@ function buildRecapEmbed(guildId, weekKey, ranking) {
     `👥 **${ranking.length}** member aktif`,
   ];
 
-  const topChannel = getTopKey(totals.channels);
+  const topChannel = getTopKey(publicChannelCounts(totals.channels, guild));
   if (topChannel) lines.push(`🔥 Channel paling ramai: <#${topChannel[0]}> (${topChannel[1]} pesan)`);
 
   const topHour = getTopKey(totals.hours);
@@ -328,7 +338,7 @@ async function buildTopicsEmbed(channel, weekKey) {
     const topics = await generateText({
       system: topicsPrompt(channel.guild.name),
       content: `Obrolan minggu ini (${lines.length} pesan):\n\n<chat>\n${lines.reverse().join('\n')}\n</chat>`,
-      maxTokens: 1024,
+      maxTokens: 4096,
     });
     if (!topics) return null;
 
@@ -526,7 +536,7 @@ async function announceWeek(client, guildId, weekKey) {
         });
         await channel.send({
           content: `🏆 ${line.replace('{user}', `${winner}`)}`,
-          embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking), topicsEmbed].filter(Boolean),
+          embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking, guild), topicsEmbed].filter(Boolean),
           allowedMentions: { users: [winner.id] },
         });
         console.log(`🏆 Member of the Week ${weekKey} (${guildId}): ${winner.user.tag}`);
@@ -600,6 +610,81 @@ async function announceMissedWeeks(client) {
 
 // ── Member of the Month (announced on the 1st, 00:00 WIB) ──
 
+// "2026-11" -> "2026-10"
+function previousMonthOf(monthKey) {
+  const [year, month] = monthKey.split('-').map(Number);
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+// Public monthly recap shown with the Member of the Month: tidy stats (compared with last month),
+// a short AI comment, and what the server talked about (from the weekly topic summaries)
+async function buildMonthRecapEmbed(guild, monthKey, ranking) {
+  const data = store.get(guild.id);
+  const totals = data.months?.[monthKey]?.totals;
+  if (!totals) return null;
+  const previous = data.months?.[previousMonthOf(monthKey)]?.totals ?? null;
+
+  const change = (now, before) => {
+    if (!before) return '';
+    const pct = Math.round(((now - before) / before) * 100);
+    return pct === 0 ? ' (sama seperti bulan lalu)' : ` (${pct > 0 ? '+' : ''}${pct}% dari bulan lalu)`;
+  };
+  const pad = (h) => String(h % 24).padStart(2, '0');
+  const topChannel = getTopKey(publicChannelCounts(totals.channels, guild));
+  const topHour = getTopKey(totals.hours);
+
+  const lines = [
+    `💬 **${totals.messages.toLocaleString('id-ID')}** pesan${change(totals.messages, previous?.messages)}`,
+    `🎙️ **${formatVoice(totals.voiceMinutes)}** total waktu di voice${change(totals.voiceMinutes, previous?.voiceMinutes)}`,
+    `👥 **${ranking.length}** member aktif`,
+    `👋 **${totals.joins}** member baru • ${totals.leaves} keluar`,
+    topChannel && `🔥 Channel paling ramai: <#${topChannel[0]}> (${topChannel[1].toLocaleString('id-ID')} pesan)`,
+    topHour && `⏰ Jam paling ramai: ${pad(Number(topHour[0]))}.00–${pad(Number(topHour[0]) + 1)}.00 WIB`,
+  ].filter(Boolean);
+
+  const { writeLine, STYLE } = require('../aiWriter');
+  const comment = await writeLine({
+    serverName: guild.name,
+    task: 'Tulis 1-2 kalimat komentar santai tentang rekap aktivitas server bulan ini. Sebut 1-2 hal paling menarik dari angkanya, '
+      + 'bandingkan dengan bulan lalu kalau datanya ada. Jangan mengarang angka.',
+    facts: {
+      bulan: formatMonthKey(monthKey),
+      pesan: totals.messages,
+      menit_voice: totals.voiceMinutes,
+      member_aktif: ranking.length,
+      member_baru: totals.joins,
+      keluar: totals.leaves,
+      jam_teramai: topHour ? `${pad(Number(topHour[0]))}.00 WIB` : null,
+      bulan_lalu: previous ? { pesan: previous.messages, menit_voice: previous.voiceMinutes, member_baru: previous.joins } : null,
+    },
+    maxChars: 240,
+    fallback: () => '',
+  });
+
+  const embed = new EmbedBuilder()
+    .setColor(0xe67e22)
+    .setTitle(`📊 Rekap ${formatMonthKey(monthKey)}`)
+    .setDescription([lines.join('\n'), comment && `\n${comment}`].filter(Boolean).join('\n'));
+
+  // What the server talked about this month, from the weekly topic summaries
+  const topics = Object.entries(data.weeklyTopics ?? {})
+    .filter(([week]) => week.slice(0, 7) === monthKey)
+    .map(([, text]) => text);
+  if (topics.length) {
+    try {
+      const summary = await generateText({
+        system: `Kamu ChatVM, bot server Discord "${guild.name}".\n${STYLE}\n\nTUGAS: dari ringkasan topik mingguan berikut, tulis 3-4 poin singkat (pakai "- ") tentang apa yang paling ramai dibahas sebulan ini. Jangan sebut info pribadi, jangan mengarang.`,
+        content: topics.join('\n\n'),
+        maxTokens: 4096,
+      });
+      if (summary) embed.addFields({ name: '💬 Bulan ini ngobrolin…', value: summary.slice(0, 1024) });
+    } catch (error) {
+      if (!(error instanceof AIRefusalError)) logApiError('monthly topics', error);
+    }
+  }
+  return embed;
+}
+
 function getMonthRanking(guildId, monthKey) {
   return rank(store.get(guildId).months?.[monthKey]?.users);
 }
@@ -644,7 +729,7 @@ async function announceMonth(client, guildId, monthKey) {
   });
   await channel.send({
     content: `🗓️ ${line.replace('{user}', `${winner}`)}`,
-    embeds: [embed],
+    embeds: [embed, await buildMonthRecapEmbed(channel.guild, monthKey, ranking).catch((error) => { console.error('Monthly recap failed:', error.message); return null; })].filter(Boolean),
     allowedMentions: { users: [winner.id] },
   });
 
@@ -767,6 +852,7 @@ module.exports = {
   getWeeklyTopics: (guildId) => ({ ...(store.get(guildId).weeklyTopics ?? {}) }),
   buildRecapEmbed,
   buildTopicsEmbed,
+  buildMonthRecapEmbed,
   getMonthRanking,
   getWeekKey,
   getWeekStart,

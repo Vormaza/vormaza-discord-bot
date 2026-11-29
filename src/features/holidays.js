@@ -30,6 +30,8 @@ const store = createGuildStore(DATA_FILE, () => ({ lastRunDate: null, greeted: [
 let calendar = { events: [], loadedAt: 0 };
 const running = new Set(); // guildIds
 const retryAt = new Map(); // guildId -> timestamp of the next try after a failure
+const failures = new Map(); // `${guildId}:${date}` -> failed tries today
+const MAX_TRIES = 6; // ~1.5 hours of retries, then give up for the day and tell the owner
 
 function save(guildId) {
   return store.save(guildId).catch((error) => console.error('Error saving holidays:', error.message));
@@ -140,8 +142,16 @@ async function checkDaily(client) {
       await announceToday(client, guildId);
       data.lastRunDate = todayKey; // only after it worked, so a failed calendar fetch is retried
     } catch (error) {
-      console.error('Error with holiday greetings (retrying in 15 min):', error.message);
-      retryAt.set(guildId, Date.now() + 15 * 60 * 1000);
+      const key = `${guildId}:${todayKey}`;
+      const tries = (failures.get(key) ?? 0) + 1;
+      failures.set(key, tries);
+      if (tries >= MAX_TRIES) {
+        data.lastRunDate = todayKey; // stop for today
+        require('./maintenance').reportProblem(`holiday-${guildId}`, `Ucapan hari libur gagal terkirim ${tries}x hari ini: \`${error.message}\``);
+      } else {
+        console.error(`Error with holiday greetings (try ${tries}, retrying in 15 min):`, error.message);
+        retryAt.set(guildId, Date.now() + 15 * 60 * 1000);
+      }
     } finally {
       await save(guildId);
       running.delete(guildId);

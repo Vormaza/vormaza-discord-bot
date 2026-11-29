@@ -88,17 +88,17 @@ async function handleDaily(interaction) {
   if (!(await checkGuild(interaction))) return;
   const entry = getUser(interaction.guildId, interaction.user.id).daily;
   const today = getWibDateKey();
-  const result = claim(entry, today, getWibDateKey(Date.now() - DAY_MS));
-
-  if (!result) {
+  if (entry.last === today) {
     await interaction.reply({
       content: `Kamu sudah check-in hari ini (streak **${entry.current} hari** ${streakFlames(entry.current)}). Balik lagi ${discordTime(nextDailyReset(), 'R')}.`,
       flags: MessageFlags.Ephemeral,
     });
     return;
   }
-  await save(interaction.guildId);
+  // Answer "thinking" first; the streak only counts once the reply can actually be sent
   await interaction.deferReply();
+  const result = claim(entry, today, getWibDateKey(Date.now() - DAY_MS));
+  await save(interaction.guildId);
 
   const name = getDisplayName(interaction.member, interaction.user);
   const fortune = await getFortune(name, interaction.guild?.name ?? 'Discord');

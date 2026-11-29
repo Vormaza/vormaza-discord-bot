@@ -63,6 +63,7 @@ async function handleSubmit(interaction) {
   }
 
   // AI: category and whether a similar open suggestion already exists (can take a second or two)
+  lastPostByUser.set(cooldownKey, Date.now()); // set now, so two quick submits can't both pass
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const { category, similarTo } = await classify(text, data);
 
@@ -88,6 +89,7 @@ async function handleSubmit(interaction) {
     await message.react('👎');
   } catch (error) {
     data.nextId -= 1;
+    lastPostByUser.delete(cooldownKey); // nothing was posted: allow a retry right away
     console.error('Error posting suggestion:', error.message);
     await interaction.editReply('Gagal mengirim saran, coba lagi nanti ya 🙏');
     return;
@@ -95,7 +97,6 @@ async function handleSubmit(interaction) {
 
   suggestion.messageId = message.id;
   data.items[suggestion.id] = suggestion;
-  lastPostByUser.set(cooldownKey, Date.now());
   await save(guildId);
 
   const similarNote = similarTo ? `\nSaran mirip sudah ada di **#${similarTo}**, kasih 👍 di sana juga ya.` : '';
@@ -151,6 +152,7 @@ async function handleRespond(interaction) {
 
   suggestion.status = interaction.options.getString('status');
   suggestion.note = interaction.options.getString('catatan')?.trim() || null;
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral }); // editing the post below can be slow
   await save(interaction.guildId);
 
   const channel = await interaction.client.channels.fetch(suggestion.channelId).catch(() => null);
@@ -163,7 +165,7 @@ async function handleRespond(interaction) {
     allowedMentions: { users: [suggestion.authorId] },
   }).catch(() => {});
 
-  await interaction.reply({ content: `✅ Saran #${id} diubah menjadi **${status}**.`, flags: MessageFlags.Ephemeral });
+  await interaction.editReply(`✅ Saran #${id} diubah menjadi **${status}**.`);
 }
 
 async function handleSaran(interaction) {

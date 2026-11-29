@@ -278,10 +278,10 @@ async function handleGiveawayButton(interaction) {
   await save();
 
   // Update the participant count, batched so many clicks don't spam edits
-  if (!pendingCountUpdates.has(giveaway.id)) {
-    pendingCountUpdates.add(giveaway.id);
+  if (!pendingCountUpdates.has(`${giveaway.guildId}:${giveaway.id}`)) {
+    pendingCountUpdates.add(`${giveaway.guildId}:${giveaway.id}`);
     setTimeout(() => {
-      pendingCountUpdates.delete(giveaway.id);
+      pendingCountUpdates.delete(`${giveaway.guildId}:${giveaway.id}`);
       if (!giveaway.ended) refreshMessage(interaction.client, giveaway);
     }, COUNT_UPDATE_DELAY_MS);
   }

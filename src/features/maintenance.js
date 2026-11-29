@@ -105,10 +105,14 @@ async function runNightlyBackup() {
 
     const weekday = new Date(Date.parse(`${todayKey}T12:00:00+07:00`)).getUTCDay();
     if (weekday === BACKUP_DM_WEEKDAY) {
-      await dmOwner({
+      const sent = await dmOwner({
         content: `💾 **Backup mingguan ChatVM** (${backup.fileCount} file data). Simpan file ini; cara memulihkannya ada di README bagian *Backups*.`,
         files: [new AttachmentBuilder(backup.buffer, { name: backup.fileName })],
       });
+      // e.g. the file grew past Discord's upload limit: say so instead of failing silently
+      if (!sent) {
+        await dmOwner({ content: `⚠️ Backup mingguan (${Math.round(backup.buffer.length / 1024)} KB) gagal dikirim lewat DM. File-nya tetap aman di server: \`data/backups/${backup.fileName}\`.` });
+      }
     }
   } catch (error) {
     console.error('Backup failed:', error.message);

@@ -144,6 +144,18 @@ async function main() {
     }
   });
 
+  // Edited messages: a harmless message edited into a scam link is caught too
+  client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
+    try {
+      const message = newMessage.partial ? await newMessage.fetch().catch(() => null) : newMessage;
+      if (!message || !message.author || message.author.bot) return;
+      if (oldMessage && !oldMessage.partial && oldMessage.content === message.content) return; // only embeds loaded
+      await handleGuardMessage(message, { edited: true });
+    } catch (error) {
+      console.error('Error checking edited message:', error.message);
+    }
+  });
+
   client.on(Events.InteractionCreate, handleInteraction);
   client.on(Events.GuildMemberAdd, (member) => {
     handleGuardJoin(member).catch((error) => console.error('Guard join check failed:', error.message));

@@ -8,9 +8,18 @@ module.exports = {
   AI_USER_PER_MINUTE: null,
   AI_USER_PER_HOUR: null,
   AI_MONTHLY_BUDGET_USD: 195, // of the $200/month credit; AI pauses until the 1st above this
+  AI_MONTHLY_WARN_USD: 190, // owner gets a DM when the month's spend reaches this
   AI_DAILY_BUDGET_USD: 60, // only catches a runaway bug (even heavy normal use stays far below this)
+  // DM the owner when spend jumps far above normal (normal YoiGan use is a few cents a day)
+  AI_SPIKE_ALERTS: [
+    { hours: 1, usd: 1 },
+    { hours: 24, usd: 5 },
+    { hours: 72, usd: 12 },
+  ],
   // Claude Haiku 5.5 price per 1M tokens (prompts up to 100K tokens), used to estimate spend
   AI_PRICE_PER_MTOK: { input: 0.10, output: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
+  AI_LONG_PROMPT_TOKENS: 100000, // above this, Haiku 5.5 costs 5x ($0.50 / $2.50)
+  AI_LONG_PROMPT_MULTIPLIER: 5,
   // People & servers
   OWNER_ID: '466646594910027776', // gets backups, problem alerts, and the monthly report by DM
   YOIGAN_GUILD_ID: '451760111417819146',

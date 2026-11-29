@@ -135,6 +135,7 @@ function armTimer(game) {
 async function endGame(game, reason) {
   clearTimeout(game.timer);
   if (!game.release()) return; // already ended
+  game.ended = true;
   const { addPoint, checkAchievements } = require('./games');
 
   if (!game.lastPlayer) {
@@ -175,8 +176,8 @@ async function handleSambungMessage(game, message) {
   if (!WORDS.has(word)) {
     const expected = game.syllable;
     const valid = await isValidByAi(word);
-    // Someone else answered while the AI was thinking: this word is now too late
-    if (game.syllable !== expected || game.used.has(word)) return true;
+    // Someone else answered, or the game ended, while the AI was thinking: this word is too late
+    if (game.ended || game.syllable !== expected || game.used.has(word)) return true;
     if (!valid) {
       await message.react('❌').catch(() => {});
       return true;
