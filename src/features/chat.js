@@ -235,22 +235,32 @@ async function handleChatMessage(message, client) {
   try {
     const serverInfo = getServerInfo(message.guildId);
     const persona = personaPrompt(message.guild?.name ?? 'Discord');
-    const request = {
-      system: serverInfo
-        ? `${persona}\n\n<server_info>\n${serverInfo}\n</server_info>`
-        : persona,
-      content: [...imageBlocks, { type: 'text', text: promptText }],
-      cacheSystem: true,
+    const ask = (images) => {
+      const request = {
+        system: serverInfo
+          ? `${persona}\n\n<server_info>\n${serverInfo}\n</server_info>`
+          : persona,
+        content: [...images, { type: 'text', text: promptText }],
+        cacheSystem: true,
+      };
+      // Live data tools in servers (they read only this server's stats); plain chat in DMs
+      return message.guildId
+        ? generateWithTools({
+          ...request,
+          tools: TOOLS,
+          runTool: createToolRunner(message),
+          onToolUse: () => message.channel.sendTyping().catch(() => {}),
+        })
+        : generateText(request);
     };
-    // Live data tools in servers (they read only this server's stats); plain chat in DMs
-    reply = message.guildId
-      ? await generateWithTools({
-        ...request,
-        tools: TOOLS,
-        runTool: createToolRunner(message),
-        onToolUse: () => message.channel.sendTyping().catch(() => {}),
-      })
-      : await generateText(request);
+    try {
+      reply = await ask(imageBlocks);
+    } catch (error) {
+      // An image Claude can't read shouldn't sink the whole reply: answer from the text alone
+      if (!imageBlocks.length || error?.status !== 400 || !/image/i.test(error?.message ?? '')) throw error;
+      logApiError('chat (image skipped)', error);
+      reply = await ask([]);
+    }
   } catch (error) {
     if (error instanceof AIRefusalError) {
       reply = REFUSAL_REPLY;
