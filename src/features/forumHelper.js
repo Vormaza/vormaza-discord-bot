@@ -60,7 +60,7 @@ async function answerPost(thread) {
   const { personaPrompt } = require('./chat');
   const serverInfo = getServerInfo(thread.guild.id);
   const persona = personaPrompt(thread.guild.name);
-  const authorName = starter.member?.displayName ?? starter.author.username;
+  const authorName = starter.author.username;
   let reply;
   try {
     reply = await generateWithTools({

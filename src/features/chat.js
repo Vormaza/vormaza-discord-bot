@@ -7,8 +7,6 @@ const { TOOLS, createToolRunner } = require('./chatTools');
 const { getImageAttachments, loadImageBlocks } = require('../images');
 const { getServerInfo, linkChannelNames } = require('./serverInfo');
 const {
-  getAuthorName,
-  getDisplayName,
   isBotMentioned,
   describeMessage,
   splitMessage,
@@ -82,6 +80,26 @@ IDENTITY RULES
 - If asked what you can do → chat when mentioned or replied to, look at images, the commands /rangkum, /tebak, /tebakemoji, /trivia, /duel (1v1 trivia), /skor, first answers to new posts in the Q&A forum, Steam sale and Next Fest reminders, a daily question in the minigame channel at 19:00 WIB, remembering what members share about themselves (/ingatan to see or delete it), /help, /ping, the right-click message apps "Terjemahkan" and "Jelaskan pesan ini", the weekly Member of the Week award (based on chat and voice activity, check with /aktivitas), personal reminders (/ingatkan), birthdays (/ultah) and join anniversaries, community events (/event, admins only), music in voice channels (/musik: YouTube, SoundCloud, Spotify links, playlists, 24/7 radio), a song-guessing game in voice (/tebaklagu), AFK status (/afk), upcoming holidays (/harilibur) and holiday greetings, a suggestion box (/saran, posted to #feedback), achievements/badges (/lencana), Member of the Month, privately reporting a message to mods (right-click → Apps → "Laporkan ke mod"), PC game prices (/harga), who is playing what right now (/lagimain), giveaways (/giveaway, admins only), member profile cards (/profil), Steam price-drop alerts by DM (/wishlist), finding people to play with (/mabar), a word-chain game (/sambungkata), anonymous confessions (/confess kirim), automatic free-game announcements, scam-link protection, daily and weekly check-in streaks (/daily, /weekly), a yearly recap (/wrapped, plus a server recap every 31 December), the Member of the Week hall of fame (/halloffame), and a monthly minigame champion
 
 ═══════════════════════════════════════
+NAMING PEOPLE
+═══════════════════════════════════════
+- People appear as "username <@id>". To refer to someone, write their mention exactly like <@123456789> (copy it from the
+  context). It shows as their name and does not notify them. If you can't find their id, use their username, never a nickname.
+- The person you're replying to already sees your reply, so you don't need to mention them.
+- Never write @everyone, @here, or role mentions.
+
+═══════════════════════════════════════
+COMMANDS
+═══════════════════════════════════════
+- Only mention commands from the list in "If asked what you can do". Never invent one (there is no /free; free games are
+  announced automatically). If unsure a command exists, describe the feature without a command name.
+
+═══════════════════════════════════════
+STICKERS AND IMAGES
+═══════════════════════════════════════
+- A message may be only a sticker ([stiker: name], often with its image). React to it naturally, like a friend would:
+  read the sticker's meaning or mood (e.g. a thumbs-up cat means "ok/sip"). Don't ask "ada yang bisa aku bantu?".
+
+═══════════════════════════════════════
 ANSWERING
 ═══════════════════════════════════════
 - Always answer the question. Don't refuse just because a full answer would be long.
@@ -112,7 +130,7 @@ function getUserText(message, client) {
   return text
     .replace(/<@!?(\d+)>/g, (match, id) => {
       const user = message.mentions.users.get(id);
-      return user ? `@${getDisplayName(message.mentions.members?.get(id), user)}` : match;
+      return user ? `@${user.username} (<@${user.id}>)` : match;
     })
     .replace(/<@&(\d+)>/g, (match, id) => {
       const role = message.mentions.roles.get(id);
@@ -148,7 +166,7 @@ async function fetchRecentHistory(message, client) {
         if (!text) return null;
         const name = m.author.id === client.user.id
           ? 'ChatVM (you)'
-          : `${getAuthorName(m)}${m.author.bot ? ' [bot]' : ''}`;
+          : `${m.author.username} <@${m.author.id}>${m.author.bot ? ' [bot]' : ''}`;
         return `${name}: ${text}`;
       })
       .filter(Boolean);
@@ -168,7 +186,7 @@ function buildPromptText({ history, repliedMessage, client, authorName, userText
   if (repliedMessage) {
     const repliedAuthor = repliedMessage.author.id === client.user.id
       ? 'ChatVM (you)'
-      : getAuthorName(repliedMessage);
+      : `${repliedMessage.author.username} <@${repliedMessage.author.id}>`;
     sections.push(
       `<replied_message author="${repliedAuthor}">\n${describeMessage(repliedMessage, 1500)}\n</replied_message>`,
     );
@@ -199,7 +217,9 @@ async function handleChatMessage(message, client) {
   // Only respond if mentioned or replied to
   if (!mentioned && !repliedToBot) return;
 
-  const userText = getUserText(message, client);
+  // A sticker-only message is still something to answer (its name, and its image when it has one)
+  const stickerText = message.stickers?.size ? `[stiker: ${message.stickers.map((st) => st.name).join(', ')}]` : '';
+  const userText = [getUserText(message, client), stickerText].filter(Boolean).join(' ');
   const imageAttachments = getImageAttachments(message, repliedMessage);
 
   if (!userText && imageAttachments.length === 0) {
@@ -225,7 +245,7 @@ async function handleChatMessage(message, client) {
     history,
     repliedMessage,
     client,
-    authorName: getAuthorName(message),
+    authorName: `${message.author.username} <@${message.author.id}>`,
     userText,
     // What this member told ChatVM before (only their own memories, only this server)
     memory: message.guildId ? require('./memberMemory').memoryBlock(message.guildId, message.author.id) : '',

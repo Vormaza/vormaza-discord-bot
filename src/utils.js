@@ -17,8 +17,9 @@ function truncate(text, maxLength) {
 }
 
 // Name shown in the server (nickname > global name > username)
+// How the bot names a member: their username (handle), not a server nickname or display name
 function getDisplayName(member, user) {
-  return member?.displayName ?? user?.globalName ?? user?.username ?? 'Seseorang';
+  return user?.username ?? member?.user?.username ?? member?.displayName ?? 'Seseorang';
 }
 
 function getAuthorName(message) {
@@ -50,9 +51,24 @@ function formatTime(date) {
 }
 
 // One-line, readable version of a message (for chat history and summaries)
+// Message text with user mentions as @username (handles, not nicknames); roles, channels and emoji made readable
+function readableContent(message) {
+  if (typeof message.content !== 'string' || !message.content) return message.cleanContent ?? '';
+  const withHandles = message.content.replace(/<@!?(\d+)>/g, (match, id) => {
+    const user = message.mentions?.users?.get(id);
+    return user ? `@${user.username}` : match;
+  });
+  try {
+    return require('discord.js').cleanContent(withHandles, message.channel);
+  } catch {
+    return withHandles;
+  }
+}
+
 function describeMessage(message, maxLength = 400) {
   const parts = [];
-  if (message.cleanContent) parts.push(message.cleanContent);
+  const content = readableContent(message);
+  if (content) parts.push(content);
 
   const imageCount = message.attachments.filter((a) => a.contentType?.startsWith('image/')).size;
   const fileCount = message.attachments.size - imageCount;
@@ -60,7 +76,7 @@ function describeMessage(message, maxLength = 400) {
   if (fileCount) parts.push(`[${fileCount} file]`);
   if (message.stickers.size) parts.push(`[stiker: ${message.stickers.map((s) => s.name).join(', ')}]`);
 
-  if (!message.cleanContent && message.embeds.length) {
+  if (!content && message.embeds.length) {
     const embed = message.embeds[0];
     const embedText = [embed.title, embed.description].filter(Boolean).join(' - ');
     if (embedText) parts.push(`[embed] ${embedText}`);

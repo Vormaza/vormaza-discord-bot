@@ -175,7 +175,7 @@ TUGAS: tulis DM singkat (maksimal ~900 karakter):
 - Kalau ada self-roles, jelaskan singkat cara ambilnya.
 - Tutup dengan ajakan ngobrol (mention bot di server kalau ada yang mau ditanya).
 Pakai daftar pendek ("- ") supaya gampang dibaca. Jangan mengarang aturan atau channel yang tidak ada.`,
-    content: `<server_info>\n${info}\n</server_info>\n\nNama member baru: ${member.displayName}`,
+    content: `<server_info>\n${info}\n</server_info>\n\nNama member baru: ${member.user.username}`,
     maxTokens: 4096,
   });
   if (!text) return;

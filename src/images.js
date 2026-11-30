@@ -4,10 +4,19 @@ const { MAX_IMAGES, MAX_IMAGE_BYTES } = require('./config');
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 const MAX_PIXELS = 40 * 1000 * 1000; // ~40 megapixels: decoding uses ~4 bytes per pixel
 
+// Sticker formats Claude can see (Discord StickerFormatType: 1 PNG, 2 APNG, 4 GIF; 3 Lottie is vector JSON)
+const STICKER_TYPES = { 1: 'image/png', 2: 'image/png', 4: 'image/gif' };
+
+function stickerImages(message) {
+  return [...(message.stickers?.values() ?? [])]
+    .filter((s) => STICKER_TYPES[s.format] && s.url)
+    .map((s) => ({ url: s.url, contentType: STICKER_TYPES[s.format], size: 0, sticker: true }));
+}
+
 function getImageAttachments(...messages) {
   return messages
     .filter(Boolean)
-    .flatMap((m) => [...m.attachments.values()])
+    .flatMap((m) => [...m.attachments.values(), ...stickerImages(m)])
     .filter((a) => {
       const type = a.contentType?.split(';')[0];
       // Discord reports the dimensions: a tiny file can still be a 16000x16000 image that eats gigabytes when decoded
