@@ -241,7 +241,19 @@ const COMMAND_DEFINITIONS = [
         .setRequired(true))
       .addRoleOption((option) => option
         .setName('role')
-        .setDescription('Role-nya (kosongkan untuk menghapus)'))),
+        .setDescription('Role-nya (kosongkan untuk menghapus)')))
+    .addSubcommand((sub) => sub
+      .setName('fitur')
+      .setDescription('Nyalakan atau matikan fitur tertentu di server ini')
+      .addStringOption((option) => option
+        .setName('jenis')
+        .setDescription('Fitur apa')
+        .addChoices({ name: 'Log voice (masuk/keluar/pindah voice di chat voice channel)', value: 'voiceLog' })
+        .setRequired(true))
+      .addBooleanOption((option) => option
+        .setName('nyala')
+        .setDescription('Nyalakan (true) atau matikan (false)')
+        .setRequired(true))),
   new SlashCommandBuilder()
     .setName('halloffame')
     .setDescription('Daftar pemenang Member of the Week'),
@@ -618,6 +630,10 @@ async function handleHelp(interaction) {
       {
         name: '🔔 Pengingat bump',
         value: `Aku ngingetin di ${channel('bumpChannelId', 'channel bump')} 2 jam setelah \`/bump\` DISBOARD berhasil.`,
+      },
+      {
+        name: '🔊 Log voice',
+        value: 'Di chat tiap voice channel aku catat siapa yang masuk, keluar (plus lama sesinya), dan pindah channel, tanpa ping. Admin bisa mematikannya di `/pengaturan fitur`.',
       },
       {
         name: '👋 Sambutan',

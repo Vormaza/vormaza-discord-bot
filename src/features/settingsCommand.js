@@ -22,6 +22,7 @@ async function handleView(interaction) {
   const lines = [
     ...Object.entries(CHANNEL_SETTINGS).map(([key, label]) => line(key, label, (id) => `<#${id}>`)),
     ...Object.entries(ROLE_SETTINGS).map(([key, label]) => line(key, label, (id) => `<@&${id}>`)),
+    `**Log voice** (\`/pengaturan fitur\`)\n${require('./voiceLog').isEnabled(interaction.guildId) ? 'Nyala' : 'Mati'}`,
   ];
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
@@ -96,6 +97,16 @@ async function handleRole(interaction) {
   });
 }
 
+// On/off switches (currently only the voice log, which is on unless switched off)
+async function handleFeature(interaction) {
+  const on = interaction.options.getBoolean('nyala');
+  await require('./voiceLog').setEnabled(interaction.guildId, on);
+  await send(interaction, {
+    content: on ? '✅ **Log voice** nyala. Masuk, keluar, dan pindah voice dicatat di chat voice channel-nya.' : '🔕 **Log voice** dimatikan.',
+    flags: MessageFlags.Ephemeral,
+  });
+}
+
 async function handlePengaturan(interaction) {
   // Checked here too, not only through Discord's command permissions (an admin could widen those)
   const allowed = interaction.user.id === OWNER_ID || interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
@@ -109,6 +120,7 @@ async function handlePengaturan(interaction) {
   if (sub === 'lihat') return handleView(interaction);
   if (sub === 'channel') return handleChannel(interaction);
   if (sub === 'role') return handleRole(interaction);
+  if (sub === 'fitur') return handleFeature(interaction);
   return undefined;
 }
 

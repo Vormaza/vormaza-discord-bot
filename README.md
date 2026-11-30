@@ -48,6 +48,11 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - Queue, skip, pause/resume, volume, loop, shuffle, and buttons on the "now playing" message.
 - Leaves automatically when the queue ends or everyone has left the voice channel.
 
+### 🔊 Voice log
+- Each voice channel's text chat gets a short line when someone **joins**, **leaves** (with how long they stayed), or **moves** to another channel ("moved to #Gaming" in the old channel, "joined from #General" in the new one).
+- Members are mentioned without being pinged, and times use Discord's live "x seconds ago" timestamps.
+- On by default; admins switch it off with `/pengaturan fitur`.
+
 ### 🏆 Awards & activity
 - **Member of the Week**: every Monday at 00:00 WIB, the most active member in chat and voice is announced and gets a special role, together with a **server recap** and an **AI summary of the week's topics**.
 - **Member of the Month**: announced on the 1st of every month, with a monthly recap (messages, voice, new members, busiest channel and hour, compared with last month), a short AI comment, and what the server talked about.
@@ -127,7 +132,7 @@ Command names are in Indonesian, since that's the server's main language.
 | `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |
 | `/sambungkata` | Word chain minigame |
 | `/confess kirim \| cek` | Anonymous confession, look up a sender *(admin)* |
-| `/pengaturan lihat \| channel \| role` | Choose the channels and roles the bot uses *(admin)* |
+| `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch features such as the voice log on or off *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |

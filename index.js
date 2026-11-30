@@ -39,6 +39,7 @@ const { startGuard, handleGuardMessage, handleGuardJoin } = require('./src/featu
 const { flushAchievements } = require('./src/features/achievements');
 const { startGameNews } = require('./src/features/gameNews');
 const { startSteamSales } = require('./src/features/steamSales');
+const { handleVoiceLog, startVoiceLog } = require('./src/features/voiceLog');
 const { flushWrites } = require('./src/storage');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
@@ -108,6 +109,7 @@ async function main() {
       serverInfo: () => startServerInfo(client),
       bump: () => restoreBumpReminder(client),
       activity: () => startActivityTracking(client),
+      voiceLog: () => startVoiceLog(client),
       celebrations: () => startCelebrations(client),
       minigames: () => startMinigames(client),
       holidays: () => startHolidays(client),
@@ -175,6 +177,9 @@ async function main() {
   });
   client.on(Events.GuildMemberRemove, handleMemberLeave);
   client.on(Events.VoiceStateUpdate, handleVoiceStateUpdate);
+  client.on(Events.VoiceStateUpdate, (oldState, newState) => {
+    handleVoiceLog(oldState, newState).catch((error) => console.error('Voice log failed:', error.message));
+  });
 
   // Save activity stats before the bot stops
   let shuttingDown = false;
