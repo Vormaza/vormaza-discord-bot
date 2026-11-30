@@ -225,6 +225,19 @@ async function checkDaily(client) {
     if (!getSetting(guildId, 'generalChannelId')) continue;
 
     running.add(guildId);
+    // Loading the member list can time out on Discord's side: try again on the next check (a few times)
+    // instead of skipping today's birthdays. Nothing has been posted yet at this point.
+    try {
+      await client.guilds.cache.get(guildId)?.members.fetch();
+    } catch (error) {
+      running.delete(guildId);
+      data.fetchFails = data.fetchDate === todayKey ? (data.fetchFails ?? 0) + 1 : 1;
+      data.fetchDate = todayKey;
+      if (data.fetchFails < 4) {
+        console.error('Birthday check: member list failed, will retry:', error.message);
+        continue;
+      }
+    }
     data.lastRunDate = todayKey;
     await save(guildId);
     try {

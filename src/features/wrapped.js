@@ -155,7 +155,8 @@ async function buildServerWrapped(client, guildId, year) {
   const totals = yearData.totals ?? {};
   const ranking = yearRanking(yearData);
   const topSong = topEntry(yearData.songs);
-  const topChannel = topEntry(totals.channels);
+  // Only channels everyone can see (a staff channel is never named in the public recap)
+  const topChannel = topEntry(activity.publicChannelCounts(totals.channels, guild));
   const busiestHour = topEntry(totals.hours);
   const motw = activity.getHistory(guildId).filter((h) => h.week.startsWith(`${year}-`));
   const topics = Object.entries(activity.getWeeklyTopics(guildId))

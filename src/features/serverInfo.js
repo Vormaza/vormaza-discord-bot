@@ -58,15 +58,22 @@ async function readSelfRoles(guild) {
   }
 }
 
-// Channels members can see: the public ones, or (in a server whose channels are all role-locked)
-// the ones the bot can see. Only this server's channels.
+// Channels members can see: the public ones, or (in a server whose channels are all role-locked, e.g.
+// after verification) the ones the usual member role can see. Never the bot's own view, which includes
+// staff channels. Only this server's channels.
 function visibleChannels(guild, types) {
   const everyone = guild.roles.everyone;
-  const me = guild.members.me;
   const all = [...guild.channels.cache.values()].filter((c) => types.includes(c.type));
-  const isPublic = (c) => c.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel);
-  const publicOnes = all.filter(isPublic);
-  return publicOnes.length ? publicOnes : all.filter((c) => me && c.permissionsFor(me)?.has(PermissionFlagsBits.ViewChannel));
+  const canView = (role) => (c) => c.permissionsFor(role)?.has(PermissionFlagsBits.ViewChannel);
+  const publicOnes = all.filter(canView(everyone));
+  if (publicOnes.length) return publicOnes;
+  // The role most members have, ignoring staff and bot roles
+  const memberRole = [...guild.roles.cache.values()]
+    .filter((r) => r.id !== guild.id && !r.managed
+      && !r.permissions.has(PermissionFlagsBits.Administrator) && !r.permissions.has(PermissionFlagsBits.ManageGuild)
+      && !r.permissions.has(PermissionFlagsBits.ManageMessages))
+    .sort((a, b) => b.members.size - a.members.size)[0];
+  return memberRole?.members.size ? all.filter(canView(memberRole)) : [];
 }
 
 // Channels grouped by category, with their topics

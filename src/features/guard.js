@@ -177,12 +177,22 @@ function checkLinks(text) {
   return suspicious;
 }
 
+// Text a member asks the bot to post again as itself (AFK reason, suggestion, mabar note, reminder):
+// the guard never sees those posts, so disguised or scam links are refused up front. null = fine.
+function repostLinkProblem(text) {
+  if (!text) return null;
+  if (/\[[^\]]*\]\(\s*<?https?:/i.test(text)) return 'Link bertopeng seperti `[teks](link)` tidak bisa dipakai di sini. Tulis link-nya langsung saja.';
+  const verdict = checkLinks(text);
+  return verdict ? `Link-nya kelihatan mencurigakan (${verdict.reason}), jadi tidak bisa dipakai.` : null;
+}
+
 // ── AI second opinion for gray cases ──────────────────────
 
 const AI_PROMPT = `You review Discord messages in an Indonesian gaming community for scams.
 Scams: fake free Nitro/Steam gifts, phishing login pages, fake giveaways or airdrops, "I accidentally reported you" tricks,
 crypto/NFT bait, malware downloads. Normal: people sharing game news, videos, memes, store pages, or their own projects.
-Decide only from the message. If unsure, answer scam=false.`;
+Decide only from the message. If unsure, answer scam=false.
+Write "reason" in Bahasa Indonesia, one short sentence (max 150 characters); the member and the mods read it.`;
 const AI_SCHEMA = {
   type: 'object',
   properties: { scam: { type: 'boolean' }, reason: { type: 'string' } },
@@ -286,7 +296,7 @@ async function punish(message, { title, reason, extraMessageIds = [], timeoutMs,
     ? 'Kalau kamu tidak merasa mengirimnya, akunmu mungkin dibajak: segera ganti password Discord, aktifkan 2FA, dan '
       + 'cabut aplikasi mencurigakan di Settings → Authorized Apps. Kalau ini salah deteksi, hubungi admin ya.'
     : 'Pelan-pelan ya, timeout-nya selesai sebentar lagi. Kalau ini salah deteksi, hubungi admin ya.';
-  await author.send(`🛡️ Pesanmu di **${message.guild.name}** dihapus otomatis: ${reason}.\n${advice}`).catch(() => {});
+  await author.send(`🛡️ Pesanmu di **${message.guild.name}** dihapus otomatis: ${truncate(reason, 200)}.\n${advice}`).catch(() => {});
 
   console.log(`🛡️  Guard: ${title} — ${author.tag} — ${reason}`);
   await report(client, message.guildId, { member, title, reason, content: message.content, actions, showUndo: timedOut });
@@ -468,5 +478,6 @@ function startGuard() {
 module.exports = {
   startGuard, handleGuardMessage, handleGuardJoin, handleGuardButton,
   // exported for testing
+  repostLinkProblem,
   checkLinks, extractHosts, extractUrlHosts, levenshtein, refreshDomains,
 };

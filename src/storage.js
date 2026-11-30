@@ -7,10 +7,21 @@ const { DATA_DIR, YOIGAN_GUILD_ID } = require('./config');
 const GUILDS_DIR = 'guilds';
 
 function loadJson(fileName, fallback) {
+  const filePath = path.join(DATA_DIR, fileName);
   try {
-    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, fileName), 'utf8'));
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
-    if (error.code !== 'ENOENT') console.error(`Error reading ${fileName}:`, error.message);
+    if (error.code === 'ENOENT') return fallback;
+    console.error(`Error reading ${fileName}:`, error.message);
+    // A broken file is moved aside (not overwritten by the next save), and the owner is told
+    if (error instanceof SyntaxError) {
+      const kept = `${filePath}.corrupt-${Date.now()}`;
+      try {
+        fs.renameSync(filePath, kept);
+      } catch { /* leave it */ }
+      setImmediate(() => require('./features/maintenance').reportProblem(`corrupt-${fileName}`,
+        `File data \`${fileName}\` rusak dan disimpan sebagai \`${path.basename(kept)}\`. Bot memakai data kosong untuk file itu; pulihkan dari backup kalau perlu.`));
+    }
     return fallback;
   }
 }
@@ -25,8 +36,13 @@ async function writeAtomic(fileName, json) {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
   // Unique temp name: even two writers of one file (or two bot processes during a restart) never share it
   const tempPath = `${filePath}.${process.pid}.${++tempCounter}.tmp`;
-  await fs.promises.writeFile(tempPath, json);
-  await fs.promises.rename(tempPath, filePath);
+  try {
+    await fs.promises.writeFile(tempPath, json);
+    await fs.promises.rename(tempPath, filePath);
+  } catch (error) {
+    await fs.promises.unlink(tempPath).catch(() => {}); // e.g. disk full: don't leave temp files behind
+    throw error;
+  }
 }
 
 // Write to a temp file first, then rename, so a crash never leaves a half-written file.

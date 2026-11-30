@@ -198,7 +198,7 @@ const COMMAND_DEFINITIONS = [
     .setDescription('Confession anonim')
     .addSubcommand((sub) => sub
       .setName('kirim')
-      .setDescription('Kirim confession tanpa nama ke #confessions')
+      .setDescription('Kirim confession tanpa nama ke channel confessions')
       .addStringOption((option) => option
         .setName('isi')
         .setDescription('Isi confession (tanpa link dan mention)')
@@ -211,6 +211,11 @@ const COMMAND_DEFINITIONS = [
         .setName('nomor')
         .setDescription('Nomor confession')
         .setMinValue(1)
+        .setRequired(true))
+      .addStringOption((option) => option
+        .setName('alasan')
+        .setDescription('Kenapa perlu dicek (dicatat di channel mod)')
+        .setMaxLength(200)
         .setRequired(true))),
   new SlashCommandBuilder()
     .setName('pengaturan')
@@ -297,7 +302,7 @@ const COMMAND_DEFINITIONS = [
     .setDescription('Kotak saran untuk server ini')
     .addSubcommand((sub) => sub
       .setName('kirim')
-      .setDescription('Kirim saran, nanti diposting di #feedback untuk di-vote')
+      .setDescription('Kirim saran, nanti diposting di channel saran untuk di-vote')
       .addStringOption((option) => option
         .setName('isi')
         .setDescription('Saranmu')
@@ -331,7 +336,7 @@ const COMMAND_DEFINITIONS = [
     .setDescription('Putar musik di voice channel')
     .addSubcommand((sub) => sub
       .setName('putar')
-      .setDescription('Putar lagu: judul, link YouTube/SoundCloud/Spotify, playlist, atau link radio')
+      .setDescription('Putar lagu: judul, link YouTube/SoundCloud, link lagu Spotify, playlist YouTube, atau radio')
       .addStringOption((option) => option
         .setName('lagu')
         .setDescription('Judul lagu atau link')
@@ -581,15 +586,16 @@ async function handleHelp(interaction) {
       },
       {
         name: '💡 /saran, 🤫 /confess & 🚩 Laporkan ke mod',
-        value: '`/saran kirim` saranmu diposting di #feedback untuk di-vote. `/confess kirim` confession anonim ke #confessions. Klik kanan pesan → Apps → **Laporkan ke mod** untuk melapor diam-diam.',
+        value: `\`/saran kirim\` saranmu diposting di ${channel('feedbackChannelId', 'channel saran')} untuk di-vote. \`/confess kirim\` confession anonim ke ${channel('confessionsChannelId', 'channel confessions')}. Klik kanan pesan → Apps → **Laporkan ke mod** untuk melapor diam-diam.`,
       },
       {
         name: '💸 /harga, ⭐ /wishlist, 🎮 /mabar & /lagimain',
-        value: '`/harga` cek harga game PC (Steam Indonesia + toko lain). `/wishlist` dapat DM saat game incaranmu diskon. `/mabar` cari teman main bareng. `/lagimain` siapa yang lagi main apa. Game gratis Epic/Steam/GOG otomatis diumumkan di #general, begitu juga Steam Sale besar dan Next Fest (3 hari sebelumnya, saat mulai, dan hari terakhir).',
+        value: '`/harga` cek harga game PC (Steam Indonesia + toko lain). `/wishlist` dapat DM saat game incaranmu diskon. `/mabar` cari teman main bareng. `/lagimain` siapa yang lagi main apa. '
+          + `Game gratis Epic/Steam/GOG otomatis diumumkan di ${general}, begitu juga Steam Sale besar dan Next Fest (3 hari sebelumnya, saat mulai, dan hari terakhir).`,
       },
       {
         name: '🎵 /musik',
-        value: '`/musik putar` judul atau link (YouTube, SoundCloud, Spotify, playlist, radio), `/musik radio` radio 24/7, plus skip, jeda, antrean, volume, ulang, dan acak.',
+        value: '`/musik putar` judul atau link (YouTube, SoundCloud, link lagu Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, plus skip, jeda, antrean, volume, ulang, dan acak.',
       },
       {
         name: '🎉 /giveaway',

@@ -47,6 +47,11 @@ async function handleSubmit(interaction) {
   const data = store.get(guildId);
   const cooldownKey = `${guildId}:${interaction.user.id}`;
   const text = interaction.options.getString('isi').trim();
+  const linkProblem = require('./guard').repostLinkProblem(text);
+  if (linkProblem) {
+    await interaction.reply({ content: linkProblem, flags: MessageFlags.Ephemeral });
+    return;
+  }
   const waitMs = (lastPostByUser.get(cooldownKey) ?? 0) + COOLDOWN_MS - Date.now();
   if (waitMs > 0) {
     await interaction.reply({

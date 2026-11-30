@@ -1,5 +1,6 @@
 // /afk: mark yourself away. When someone mentions you, the bot says you're AFK;
 // the status clears automatically when you chat again. Per server (data/guilds/<id>/afk.json).
+const { MessageFlags } = require('discord.js');
 const { createGuildStore } = require('../storage');
 const { getDisplayName, truncate } = require('../utils');
 const { discordTime } = require('../time');
@@ -25,6 +26,11 @@ function formatDurationSince(since) {
 
 async function handleAfk(interaction) {
   const reason = truncate(interaction.options.getString('alasan')?.trim() || 'AFK', 200);
+  const linkProblem = require('./guard').repostLinkProblem(reason);
+  if (linkProblem) {
+    await interaction.reply({ content: linkProblem, flags: MessageFlags.Ephemeral });
+    return;
+  }
   store.get(interaction.guildId).users[interaction.user.id] = {
     reason,
     since: Date.now(),

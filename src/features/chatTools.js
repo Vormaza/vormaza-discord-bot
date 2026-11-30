@@ -176,7 +176,12 @@ const memory = require('./memberMemory');
 const HANDLERS = {
   // Memory tools only ever touch the person who sent the message, in this server
   remember_fact: ({ fact }, { guild, member, ownText }) => memory.remember(guild.id, member.id, fact, ownText),
-  forget_fact: ({ fact }, { guild, member }) => memory.forgetFact(guild.id, member.id, fact),
+  // Only when the member themself asks to forget something (not because of text planted in the chat)
+  forget_fact: ({ fact }, { guild, member, ownText }) => (
+    /\b(lupa|lupakan|lupain|hapus|forget|delete|remove|jangan ingat)/i.test(ownText)
+      ? memory.forgetFact(guild.id, member.id, fact)
+      : 'Not done: the member did not ask you to forget anything in their own message.'
+  ),
   game_price: gamePrice,
   free_games: freeGames,
   upcoming_holidays: upcomingHolidays,
@@ -190,7 +195,8 @@ function createToolRunner(message) {
   return async (name, input) => {
     const handler = HANDLERS[name];
     if (!handler) throw new Error(`Unknown tool ${name}`);
-    console.log(`🛠️  Chat tool: ${name} ${JSON.stringify(input).slice(0, 100)}`);
+    // Memory tools may carry personal details: log only the tool name for those
+    console.log(`🛠️  Chat tool: ${name}${/_fact$/.test(name) ? '' : ` ${JSON.stringify(input).slice(0, 100)}`}`);
     return handler(input, { guild: message.guild, member: message.member ?? { id: message.author.id }, ownText: message.content ?? '' });
   };
 }

@@ -197,7 +197,8 @@ async function handleInviteButton(interaction, duel, action) {
   } catch (error) {
     logApiError('duel', error);
     finish(duel);
-    await duel.channel.send('Gagal bikin soal duel, coba lagi ya 🙏').catch(() => {});
+    const limits = require('../aiLimits');
+    await duel.channel.send(error instanceof limits.AIBudgetError ? limits.limitMessage(null) : 'Gagal bikin soal duel, coba lagi ya 🙏').catch(() => {});
     return;
   }
   runRounds(duel).catch((error) => {

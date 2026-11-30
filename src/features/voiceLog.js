@@ -43,6 +43,10 @@ function sessionText(session) {
 function underLimit(guildId, userId) {
   const key = `${guildId}:${userId}`;
   const now = Date.now();
+  // Forget people who haven't moved in the last minute, so the map stays small
+  if (recentLines.size > 500) {
+    for (const [k, list] of recentLines) if (!list.some((t) => now - t < 60 * 1000)) recentLines.delete(k);
+  }
   const times = (recentLines.get(key) ?? []).filter((t) => now - t < 60 * 1000);
   if (times.length >= MAX_LINES_PER_MINUTE) {
     recentLines.set(key, times);
@@ -51,6 +55,12 @@ function underLimit(guildId, userId) {
   times.push(now);
   recentLines.set(key, times);
   return true;
+}
+
+// Visible to everyone in the server (@everyone can view it)
+function isPublic(channel) {
+  const everyone = channel?.guild?.roles?.everyone;
+  return Boolean(everyone && channel.permissionsFor(everyone)?.has(PermissionFlagsBits.ViewChannel));
 }
 
 // Post one line in a voice channel's text chat (skipped quietly if the bot can't write there)
@@ -86,8 +96,11 @@ async function handleVoiceLog(oldState, newState) {
   const toChannel = to ? guild.channels.cache.get(to) : null;
 
   if (from && to) {
-    await post(fromChannel, `🔀 ${who} pindah ke <#${to}> ${when}${sessionText(session)}`);
-    await post(toChannel, `🟢 ${who} masuk dari <#${from}> ${when}`);
+    // A hidden channel is never named in the other channel's chat (it would show where someone went)
+    await post(fromChannel, isPublic(toChannel)
+      ? `🔀 ${who} pindah ke <#${to}> ${when}${sessionText(session)}`
+      : `🔴 ${who} keluar ${when}${sessionText(session)}`);
+    await post(toChannel, isPublic(fromChannel) ? `🟢 ${who} masuk dari <#${from}> ${when}` : `🟢 ${who} masuk ${when}`);
   } else if (to) {
     await post(toChannel, `🟢 ${who} masuk ${when}`);
   } else {
@@ -104,7 +117,8 @@ async function startVoiceLog(client) {
     for (const state of guild.voiceStates.cache.values()) {
       if (!state.channelId || state.member?.user?.bot) continue;
       const old = saved[state.id];
-      next[state.id] = old?.channelId === state.channelId ? old : { channelId: state.channelId, since: Date.now(), approx: true };
+      // Kept sessions are marked approximate too: they may have left and come back while the bot was off
+      next[state.id] = old?.channelId === state.channelId ? { ...old, approx: true } : { channelId: state.channelId, since: Date.now(), approx: true };
     }
     store.set(guild.id, next);
     await store.save(guild.id).catch(() => {});

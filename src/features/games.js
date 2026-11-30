@@ -275,7 +275,8 @@ async function reserveGameChannel(interaction) {
 async function failToStart(interaction, context, error) {
   activeGames.delete(interaction.channelId);
   logApiError(context, error);
-  await interaction.editReply('Gagal bikin soal, coba lagi ya 🙏');
+  const limits = require('../aiLimits');
+  await interaction.editReply(error instanceof limits.AIBudgetError ? limits.limitMessage(null) : 'Gagal bikin soal, coba lagi ya 🙏');
 }
 
 // Runs a game start and frees the channel if anything fails before the game is live
@@ -723,32 +724,38 @@ async function announceMonthlyChampion(client, guildId, monthKey) {
   if (!ranking.length) return;
 
   const [champion] = ranking;
-  scoreData.championships[champion.id] = (scoreData.championships[champion.id] ?? 0) + 1;
-  await saveScores(guildId);
+  // The title is counted once per month, even when the post is retried
+  scoreData.championMonths ??= {};
+  const counted = scoreData.championMonths[monthKey] === champion.id;
+  const recordTitle = async () => {
+    if (counted) return;
+    scoreData.championMonths[monthKey] = champion.id;
+    scoreData.championships[champion.id] = (scoreData.championships[champion.id] ?? 0) + 1;
+    await saveScores(guildId);
+  };
 
   const channel = getGuildChannel(client, guildId, 'generalChannelId');
-  if (!channel) return;
+  if (!channel) {
+    await recordTitle();
+    return;
+  }
 
-  // The champion's new badges go inside this post, not in a separate message at the same time
   const championMember = await channel.guild.members.fetch(champion.id).catch(() => null);
   const achievements = require('./achievements');
-  if (championMember) achievements.holdBadges(guildId, champion.id);
-  try {
-    await postChampion(client, channel, monthKey, ranking, champion, championMember);
-  } finally {
-    if (championMember) achievements.releaseBadges(guildId, champion.id);
-  }
+  // The new 👑 badge goes inside this post; the title is recorded only once the post is sent
+  const newBadges = championMember ? achievements.previewBadgeLines(championMember.user, championMember, 'champ', { championships: counted ? 0 : 1 }) : [];
+  await postChampion(channel, monthKey, ranking, champion, newBadges);
+  await recordTitle();
+  if (championMember) achievements.commitBadges(championMember.user, championMember, 'champ');
 }
 
-async function postChampion(client, channel, monthKey, ranking, champion, championMember) {
-  const achievements = require('./achievements');
+async function postChampion(channel, monthKey, ranking, champion, newBadges) {
 
   const embed = new EmbedBuilder()
     .setColor(GAME_COLOR)
     .setTitle('📊 Klasemen Minigame')
     .setDescription(formatBoard(ranking, 5))
     .setFooter({ text: 'Poin dari /tebak, /tebakemoji, /trivia, /sambungkata, dan pertanyaan harian' });
-  const newBadges = championMember ? achievements.previewBadgeLines(championMember.user, championMember) : [];
   if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
 
   await channel.send({
@@ -763,7 +770,6 @@ async function postChampion(client, channel, monthKey, ranking, champion, champi
     embeds: [embed],
     allowedMentions: { users: [champion.id] },
   });
-  if (championMember) checkAchievements(client, championMember.user, championMember, { announce: false });
   console.log(`🎮 Minigame champion ${monthKey} (${channel.guild.id}): ${champion.name}`);
 }
 
@@ -776,9 +782,32 @@ async function checkNewMonth(client) {
 
     const finishedMonth = scoreData.lastCheckedMonth;
     scoreData.lastCheckedMonth = currentMonth;
+    // Saved as pending first: a failed post (or a restart while it's being written) is tried again later
+    if (finishedMonth) scoreData.pendingChampion = { month: finishedMonth, attempts: 0, nextAt: 0 };
     await saveScores(guildId);
-    if (finishedMonth) await announceMonthlyChampion(client, guildId, finishedMonth).catch(console.error);
   }
+  for (const guildId of allGuildIds(client)) await retryPendingChampion(client, guildId);
+}
+
+const CHAMPION_RETRY_MS = 15 * 60 * 1000;
+const CHAMPION_MAX_ATTEMPTS = 8;
+async function retryPendingChampion(client, guildId) {
+  const scoreData = scoreStore.get(guildId);
+  const pending = scoreData.pendingChampion;
+  if (!pending || Date.now() < pending.nextAt) return;
+  pending.attempts += 1;
+  pending.nextAt = Date.now() + CHAMPION_RETRY_MS; // before the await, so runs never overlap
+  try {
+    await announceMonthlyChampion(client, guildId, pending.month);
+    delete scoreData.pendingChampion;
+  } catch (error) {
+    console.error('Error announcing the minigame champion (will retry):', error.message);
+    if (pending.attempts >= CHAMPION_MAX_ATTEMPTS) {
+      delete scoreData.pendingChampion;
+      require('./maintenance').reportProblem(`champ-${guildId}`, `Pengumuman Juara Minigame ${pending.month} gagal terus: \`${error.message}\``);
+    }
+  }
+  await saveScores(guildId);
 }
 
 function startMinigames(client) {

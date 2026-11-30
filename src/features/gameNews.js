@@ -354,8 +354,12 @@ async function handleBerita(interaction) {
     await interaction.reply({ content: 'Channel #discussion tidak ketemu.', flags: MessageFlags.Ephemeral });
     return;
   }
+  if (checking) {
+    await interaction.reply({ content: 'Rangkuman mingguan sedang dikirim sekarang, tunggu sebentar ya.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  lastManualAt = Date.now(); // before any await, so two admins at once can't both post it
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  lastManualAt = Date.now();
   try {
     const embeds = await buildDigest();
     if (!embeds) {

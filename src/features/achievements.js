@@ -87,13 +87,16 @@ function badgeLabel(achievement, tier) {
   return `${TIER_EMOJI[tier]} ${achievement.emoji} ${achievement.name} (${TIER_NAMES[tier]})`;
 }
 
-// Badges a member has reached but not been given yet: { earned (full new set), fresh (to announce) }
-function findNewBadges(guildId, userId, member) {
+// Badges a member has reached but not been given yet: { earned (full new set), fresh (to announce) }.
+// only: limit to these achievement ids; extra: stats to add first (e.g. a win that is about to be recorded)
+function findNewBadges(guildId, userId, member, { only = null, extra = {} } = {}) {
   const data = store.get(guildId);
   const stats = getStats(guildId, userId, member);
+  for (const [key, value] of Object.entries(extra)) stats[key] = (stats[key] ?? 0) + value;
   const earned = new Set(data.earned[userId] ?? []);
   const fresh = [];
   for (const achievement of ACHIEVEMENTS) {
+    if (only && !only.includes(achievement.id)) continue;
     const tier = tierReached(achievement, stats);
     for (let t = 0; t <= tier; t++) {
       const key = `${achievement.id}:${t}`;
@@ -109,31 +112,31 @@ const badgeLines = (fresh) => fresh.map(({ achievement, tier }) => (
   `**${badgeLabel(achievement, tier)}**: ${achievement.format(achievement.tiers[tier])}`
 ));
 
-// While an award (Member of the Week/Month, minigame champion) is being posted, the winner's new badges
-// are held back so they go inside that post instead of arriving as a separate message at the same time
-const held = new Set();
-const holdKey = (guildId, userId) => `${guildId}:${userId}`;
-function holdBadges(guildId, userId) {
-  held.add(holdKey(guildId, userId));
-}
-function releaseBadges(guildId, userId) {
-  held.delete(holdKey(guildId, userId));
-}
-
-// The lines for badges the member would get now, without giving them yet (for an award post)
-function previewBadgeLines(user, member) {
+// Award posts (Member of the Week/Month, minigame champion) show the winner's new award badge inside the
+// post instead of a separate message at the same time. The win is recorded only after the post is sent, so:
+// 1. previewBadgeLines(user, member, 'motw', { motwWins: 1 }) → lines for the post (nothing given yet)
+// 2. send the post, record the win
+// 3. commitBadges(user, member, 'motw') → given quietly, never announced on their own
+function previewBadgeLines(user, member, achievementId, extra) {
   const guildId = member?.guild?.id;
   if (!user || user.bot || !guildId) return [];
-  return badgeLines(findNewBadges(guildId, user.id, member).fresh);
+  return badgeLines(findNewBadges(guildId, user.id, member, { only: [achievementId], extra }).fresh);
+}
+
+function commitBadges(user, member, achievementId) {
+  const guildId = member?.guild?.id;
+  if (!user || user.bot || !guildId) return;
+  const { earned, changed } = findNewBadges(guildId, user.id, member, { only: [achievementId] });
+  if (!changed) return;
+  store.get(guildId).earned[user.id] = [...earned];
+  scheduleSave(guildId);
 }
 
 // Awards any new badges in the member's server. Called after activity changes; cheap enough to run often.
-// announce: false gives the badges without a separate message (the caller already showed them).
-function checkAchievements(client, user, member, { announce = true } = {}) {
+function checkAchievements(client, user, member) {
   if (!user || user.bot) return;
   const guildId = member?.guild?.id;
   if (!guildId) return;
-  if (announce && held.has(holdKey(guildId, user.id))) return; // the award post will show them
 
   const data = store.get(guildId);
   const { earned, fresh, changed } = findNewBadges(guildId, user.id, member);
@@ -141,7 +144,7 @@ function checkAchievements(client, user, member, { announce = true } = {}) {
   data.earned[user.id] = [...earned];
   scheduleSave(guildId);
 
-  if (!announce || !fresh.length) return;
+  if (!fresh.length) return;
   const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!channel) return;
   const lines = badgeLines(fresh);
@@ -208,4 +211,4 @@ function getEarnedBadges(guildId, userId) {
     .filter((b) => b.tier !== undefined);
 }
 
-module.exports = { checkAchievements, holdBadges, releaseBadges, previewBadgeLines, flushAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };
+module.exports = { checkAchievements, previewBadgeLines, commitBadges, flushAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };

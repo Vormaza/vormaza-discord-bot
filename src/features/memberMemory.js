@@ -18,6 +18,10 @@ const SENSITIVE = [
   /(?:\d[\s.-]?){8,}/,
   /https?:\/\/|www\./i,
   /\b(password|passwd|sandi|kata sandi|otp|api key|nik|ktp|rekening|alamat rumah)\b/i,
+  // Street-level addresses
+  /\b(jl\.?|jln\.?|jalan)\s+[a-z0-9]|\b(rt|rw)\s*\.?\s*\d/i,
+  // Health, religion, sexuality: personal enough that the bot shouldn't keep them
+  /\b(agama|penyakit|sakit|diagnosa|depresi|hamil|hiv|gay|lesbi|lesbian|biseks|biseksual|transgender)\b/i,
 ];
 
 const words = (text) => String(text ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')

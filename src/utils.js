@@ -82,7 +82,9 @@ function describeMessage(message, maxLength = 400) {
     if (embedText) parts.push(`[embed] ${embedText}`);
   }
 
-  return truncate(parts.join(' ').replace(/\s+/g, ' ').trim(), maxLength);
+  // Tag-like text ("</recent_chat>") can't close or fake the prompt's own sections. Mentions, emoji and
+  // timestamps (<@id>, <:name:id>, <t:...>) don't start with a letter and are left alone.
+  return truncate(parts.join(' ').replace(/\s+/g, ' ').replace(/<(\/?[a-z_]{2,})(?=[\s>])/gi, '‹$1').trim(), maxLength);
 }
 
 // Discord messages are limited to 2000 characters

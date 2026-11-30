@@ -274,7 +274,8 @@ function createStream(state, track) {
     ytdlp = spawn(YTDLP_PATH, [
       '--no-warnings', '--quiet', '--no-playlist', '-f', 'bestaudio/best', '-o', '-', '--', track.url,
     ]);
-    ffmpegArgs.push('-i', 'pipe:0');
+    // Only read what yt-dlp pipes in: a playlist file in the pipe can't make ffmpeg open other URLs
+    ffmpegArgs.push('-protocol_whitelist', 'pipe', '-i', 'pipe:0');
   }
   ffmpegArgs.push('-vn', '-f', 's16le', '-ar', '48000', '-ac', '2', 'pipe:1');
 
@@ -514,6 +515,9 @@ async function requireSameChannel(interaction, state) {
   return true;
 }
 
+const MAX_LOOKUPS_PER_GUILD = 2;
+const activeLookups = new Map(); // guildId -> Set of userIds whose song lookup is running
+
 async function handlePlay(interaction, query, source = 'otomatis') {
   const voiceChannel = memberVoiceChannel(interaction);
   if (!voiceChannel) {
@@ -545,10 +549,18 @@ async function handlePlay(interaction, query, source = 'otomatis') {
     return;
   }
 
-  await interaction.deferReply();
+  // Each lookup starts a yt-dlp process: at most 2 at a time per server, and 1 per member
+  const lookups = activeLookups.get(interaction.guildId) ?? new Set();
+  if (lookups.has(interaction.user.id) || lookups.size >= MAX_LOOKUPS_PER_GUILD) {
+    await interaction.reply({ content: 'Tunggu lagu sebelumnya selesai dicari dulu ya ⏳', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  lookups.add(interaction.user.id);
+  activeLookups.set(interaction.guildId, lookups);
 
   let tracks;
   try {
+    await interaction.deferReply();
     tracks = await resolveTracks(query, source, interaction.user);
   } catch (error) {
     console.error('[music] resolve failed:', error.message);
@@ -556,6 +568,9 @@ async function handlePlay(interaction, query, source = 'otomatis') {
       error.message.startsWith('Untuk Spotify') ? error.message : 'Lagunya tidak ketemu atau tidak bisa diputar 😕 Coba judul lain atau link langsung.',
     );
     return;
+  } finally {
+    lookups.delete(interaction.user.id);
+    if (!lookups.size) activeLookups.delete(interaction.guildId);
   }
   if (!tracks.length) {
     await interaction.editReply('Lagunya tidak ketemu 😕 Coba kata kunci lain.');

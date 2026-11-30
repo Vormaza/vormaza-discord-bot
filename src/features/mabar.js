@@ -73,6 +73,12 @@ async function handleMabar(interaction) {
     return;
   }
 
+  const linkProblem = require('./guard').repostLinkProblem(`${interaction.options.getString('game')} ${interaction.options.getString('catatan') ?? ''}`);
+  if (linkProblem) {
+    await interaction.reply({ content: linkProblem, flags: MessageFlags.Ephemeral });
+    return;
+  }
+
   const timeText = interaction.options.getString('waktu')?.trim();
   let startAt = null;
   let deferred = false;

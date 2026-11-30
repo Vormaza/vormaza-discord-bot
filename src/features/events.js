@@ -88,6 +88,11 @@ async function handleCreate(interaction) {
   const location = interaction.options.getString('lokasi')?.trim() || `Discord ${interaction.guild.name}`;
   const channel = interaction.options.getChannel('channel') ?? interaction.channel;
 
+  // The bot posts with its own permissions, so the host must be allowed to post in that channel too
+  if (!channel.permissionsFor(interaction.member)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+    await answer(interaction, `Kamu sendiri tidak bisa mengirim pesan di ${channel}, jadi acara tidak bisa diumumkan di sana.`);
+    return;
+  }
   if (!startAt) {
     await answer(interaction, 'Tanggal/jamnya belum aku pahami. Contoh: tanggal `05/12` atau `sabtu depan`, jam `20:00` atau `jam 8 malam` (WIB).');
     return;

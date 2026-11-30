@@ -7,6 +7,7 @@ const { getGuildChannel } = require('../guildSettings');
 
 const DATA_FILE = 'confessions.json';
 const COOLDOWN_MS = 10 * 60 * 1000;
+const SENDER_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 const COLORS = [0xe91e63, 0x9b59b6, 0x3498db, 0x1abc9c, 0xf1c40f, 0xe67e22];
 
 // items: { number: { authorId, messageId, createdAt } }
@@ -61,7 +62,7 @@ async function handleSend(interaction) {
     .setColor(COLORS[number % COLORS.length])
     .setTitle(`🤫 Confession #${number}`)
     .setDescription(text)
-    .setFooter({ text: 'Anonim • kirim punyamu pakai /confess kirim' })
+    .setFooter({ text: 'Anonim • admin hanya bisa melihat pengirim kalau melanggar aturan • /confess kirim' })
     .setTimestamp();
 
   let message;
@@ -76,8 +77,13 @@ async function handleSend(interaction) {
   }
 
   data.items[number] = { authorId: interaction.user.id, messageId: message.id, createdAt: Date.now() };
+  // The sender is only kept for a while (long enough for rule-breaking ones to be checked)
+  for (const item of Object.values(data.items)) {
+    if (item.authorId && Date.now() - item.createdAt > SENDER_KEPT_MS) delete item.authorId;
+  }
   await save(guildId);
-  await interaction.editReply(`🤫 Confession **#${number}** sudah terkirim tanpa nama: ${message.url}`);
+  await interaction.editReply(`🤫 Confession **#${number}** sudah terkirim tanpa nama: ${message.url}\n`
+    + '-# Member lain tidak bisa tahu pengirimnya. Admin hanya bisa melihatnya kalau confession melanggar aturan (dan itu tercatat di channel mod), dan datanya dihapus setelah 30 hari.');
 }
 
 // Admins only: who sent confession #N (for rule-breaking confessions)
@@ -87,12 +93,23 @@ async function handleCheck(interaction) {
     return;
   }
   const number = interaction.options.getInteger('nomor');
+  const reason = interaction.options.getString('alasan')?.trim() || '-';
   const item = store.get(interaction.guildId).items[number];
   if (!item) {
     await interaction.reply({ content: `Confession #${number} tidak ditemukan.`, flags: MessageFlags.Ephemeral });
     return;
   }
+  if (!item.authorId) {
+    await interaction.reply({ content: `Pengirim confession #${number} sudah tidak disimpan (lebih dari 30 hari).`, flags: MessageFlags.Ephemeral });
+    return;
+  }
   console.log(`🔎 ${interaction.user.tag} checked the sender of confession #${number}`);
+  // Every check is visible to the other mods, so the sender is never looked up quietly
+  const modChannel = require('../guildSettings').getGuildChannel(interaction.client, interaction.guildId, 'modChannelId');
+  await modChannel?.send({
+    content: `🔎 ${interaction.user} melihat pengirim confession **#${number}**. Alasan: ${reason}`,
+    allowedMentions: { parse: [] },
+  }).catch(() => {});
   await interaction.reply({
     content: `Confession **#${number}** dikirim oleh <@${item.authorId}> (\`${item.authorId}\`). Info ini cuma terlihat olehmu.`,
     flags: MessageFlags.Ephemeral,

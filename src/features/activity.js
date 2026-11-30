@@ -346,7 +346,7 @@ async function buildTopicsEmbed(channel, weekKey) {
     return new EmbedBuilder()
       .setColor(0x57f287)
       .setTitle(`💬 Minggu ini ${channel.guild.name} ngobrolin…`)
-      .setDescription(topics);
+      .setDescription(topics.slice(0, 2500)); // the whole post must stay under Discord's 6000-character limit
   } catch (error) {
     if (!(error instanceof AIRefusalError)) logApiError('weekly topics', error);
     return null;
@@ -477,7 +477,6 @@ async function announceWeek(client, guildId, weekKey) {
   const data = store.get(guildId);
   if (announcing.has(guildId) || (data.lastAnnouncedWeek && data.lastAnnouncedWeek >= weekKey)) return;
   announcing.add(guildId);
-  let heldWinnerId = null;
 
   try {
     const ranking = getRanking(guildId, weekKey);
@@ -496,9 +495,6 @@ async function announceWeek(client, guildId, weekKey) {
       }
 
       if (winner) {
-        // The winner's new badges go inside this post, not in a separate message at the same time
-        badges().holdBadges(guildId, winner.id);
-        heldWinnerId = winner.id;
         await updateMotwRole(guild, winner).catch((error) => {
           console.error('Error updating Member of the Week role:', error.message);
         });
@@ -539,9 +535,20 @@ async function announceWeek(client, guildId, weekKey) {
           maxChars: 200,
           fallback: () => 'Selamat {user}, kamu **Member of the Week** minggu ini!',
         });
-        // Hall of Fame history (added before posting so the new badge counts this win; once per week on retries)
+        // The new award badge goes inside this post. The win is recorded only once the post is sent,
+        // so a failed send never leaks the badge as a separate message before the retry.
         data.history ??= [];
-        if (!data.history.some((h) => h.week === weekKey)) {
+        const recorded = data.history.some((h) => h.week === weekKey);
+        const newBadges = badges().previewBadgeLines(winner.user, winner, 'motw', { motwWins: recorded ? 0 : 1 });
+        if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
+        await channel.send({
+          content: `## 🏆 Member of the Week\n${line.replace('{user}', `${winner}`)}`,
+          embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking, guild), topicsEmbed].filter(Boolean),
+          allowedMentions: { users: [winner.id] },
+        });
+        console.log(`🏆 Member of the Week ${weekKey} (${guildId}): ${winner.user.tag}`);
+        // Hall of Fame history (once per week, even after retries)
+        if (!recorded) {
           data.history.push({
             week: weekKey,
             userId: winner.id,
@@ -551,15 +558,7 @@ async function announceWeek(client, guildId, weekKey) {
             voiceMinutes: winnerEntry.voiceMinutes,
           });
         }
-        const newBadges = badges().previewBadgeLines(winner.user, winner);
-        if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
-        await channel.send({
-          content: `## 🏆 Member of the Week\n${line.replace('{user}', `${winner}`)}`,
-          embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking, guild), topicsEmbed].filter(Boolean),
-          allowedMentions: { users: [winner.id] },
-        });
-        console.log(`🏆 Member of the Week ${weekKey} (${guildId}): ${winner.user.tag}`);
-        checkAchievements(client, winner.user, winner, { announce: false });
+        badges().commitBadges(winner.user, winner, 'motw');
       }
     }
 
@@ -571,7 +570,6 @@ async function announceWeek(client, guildId, weekKey) {
   } catch (error) {
     console.error('Error announcing Member of the Week:', error);
   } finally {
-    if (heldWinnerId) badges().releaseBadges(guildId, heldWinnerId);
     announcing.delete(guildId);
   }
 }
@@ -585,8 +583,13 @@ function scheduleNextAnnouncement(client) {
   const delay = nextMonday - Date.now() + 5000; // a few seconds after midnight
 
   setTimeout(async () => {
-    await announceWeekEverywhere(client, getWeekKey(nextMonday - 1)); // the week that just ended
-    scheduleNextAnnouncement(client);
+    try {
+      await announceWeekEverywhere(client, getWeekKey(nextMonday - 1)); // the week that just ended
+    } catch (error) {
+      console.error('Member of the Week run failed (the 15-minute check retries it):', error.message);
+    } finally {
+      scheduleNextAnnouncement(client);
+    }
   }, delay);
 
   console.log(`📅 Member of the Week announcement in ${Math.round(delay / 3600000)} hours`);
@@ -712,16 +715,7 @@ async function announceMonth(client, guildId, monthKey) {
     if (winner) break;
   }
   if (!winner) return;
-  // The winner's new badges go inside this post, not in a separate message at the same time
-  badges().holdBadges(guildId, winner.id);
-  try {
-    await postMonthWinner(client, guildId, monthKey, data, ranking, channel, winner);
-  } finally {
-    badges().releaseBadges(guildId, winner.id);
-  }
-}
 
-async function postMonthWinner(client, guildId, monthKey, data, ranking, channel, winner) {
   const medals = ['🥇', '🥈', '🥉'];
   const leaderboard = ranking.slice(0, LEADERBOARD_SIZE).map((entry, i) => (
     `${medals[i] ?? `**${i + 1}.**`} <@${entry.id}> — **${entry.score}** poin\n`
@@ -744,19 +738,18 @@ async function postMonthWinner(client, guildId, monthKey, data, ranking, channel
     maxChars: 200,
     fallback: () => `Selamat {user}, kamu **Member of the Month** bulan ${formatMonthKey(monthKey)}!`,
   });
-  // Added before posting so the new badge counts this win (once per month on retries)
+  // The new award badge goes inside this post; the win is recorded only once the post is sent
   data.monthHistory ??= [];
-  if (!data.monthHistory.some((h) => h.month === monthKey)) {
-    data.monthHistory.push({ month: monthKey, userId: winner.id, score: winnerEntry.score });
-  }
-  const newBadges = badges().previewBadgeLines(winner.user, winner);
+  const recorded = data.monthHistory.some((h) => h.month === monthKey);
+  const newBadges = badges().previewBadgeLines(winner.user, winner, 'motm', { motmWins: recorded ? 0 : 1 });
   if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
   await channel.send({
     content: `## 🗓️ Member of the Month — ${formatMonthKey(monthKey)}\n${line.replace('{user}', `${winner}`)}`,
     embeds: [embed, await buildMonthRecapEmbed(channel.guild, monthKey, ranking).catch((error) => { console.error('Monthly recap failed:', error.message); return null; })].filter(Boolean),
     allowedMentions: { users: [winner.id] },
   });
-  checkAchievements(client, winner.user, winner, { announce: false });
+  if (!recorded) data.monthHistory.push({ month: monthKey, userId: winner.id, score: winnerEntry.score });
+  badges().commitBadges(winner.user, winner, 'motm');
   console.log(`🗓️ Member of the Month ${monthKey} (${guildId}): ${winner.user.tag}`);
 }
 
@@ -767,6 +760,8 @@ const MAX_ATTEMPTS = 8; // ~2 hours of retries, then give up and tell the owner
 async function retryPendingMonth(client, guildId, data) {
   const pending = data.pendingMonth;
   if (!pending || Date.now() < pending.nextAt) return;
+  // Push the next try forward first, so a slow retry (AI calls) never overlaps the next minute's check
+  pending.nextAt = Date.now() + RETRY_MS;
   try {
     await announceMonth(client, guildId, pending.month);
     delete data.pendingMonth;
@@ -782,7 +777,19 @@ async function retryPendingMonth(client, guildId, data) {
 }
 
 // Checks every minute whether a new month started (also catches up after downtime)
+let checkingMonth = false;
 async function checkNewMonth(client) {
+  // One run at a time: a slow post (AI calls) must not overlap the next minute's check
+  if (checkingMonth) return;
+  checkingMonth = true;
+  try {
+    await checkNewMonthNow(client);
+  } finally {
+    checkingMonth = false;
+  }
+}
+
+async function checkNewMonthNow(client) {
   const currentMonth = getMonthKey();
   for (const guildId of allGuildIds(client)) {
     const data = store.get(guildId);
@@ -796,12 +803,14 @@ async function checkNewMonth(client) {
 
     const finishedMonth = data.lastCheckedMonth;
     data.lastCheckedMonth = currentMonth;
+    // Saved as pending before posting: a restart while the post is being written tries it again later
+    data.pendingMonth = { month: finishedMonth, attempts: 1, nextAt: Date.now() + RETRY_MS };
     markDirty(guildId);
     try {
       await announceMonth(client, guildId, finishedMonth);
+      delete data.pendingMonth;
     } catch (error) {
       console.error('Error announcing Member of the Month (will retry):', error.message);
-      data.pendingMonth = { month: finishedMonth, attempts: 1, nextAt: Date.now() + RETRY_MS };
     }
 
     // Keep the last 3 months of monthly stats
@@ -853,6 +862,7 @@ async function startActivityTracking(client) {
 }
 
 module.exports = {
+  publicChannelCounts,
   // announceWeek/announceMonth exported for testing
   announceWeek,
   announceMonth,

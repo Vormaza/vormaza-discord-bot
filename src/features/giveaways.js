@@ -12,6 +12,7 @@ const { loadJson, saveJson } = require('../storage');
 const { getSetting } = require('../guildSettings');
 const { takeId, releaseId } = require('../guildIds');
 const { MINUTE_MS, DAY_MS, parseDuration, discordTime } = require('../time');
+const { truncate } = require('../utils');
 
 const DATA_FILE = 'giveaways.json';
 const TICK_MS = 15 * 1000;
@@ -131,6 +132,11 @@ async function handleStart(interaction) {
   const description = interaction.options.getString('deskripsi')?.trim() || null;
   const channel = interaction.options.getChannel('channel') ?? interaction.channel;
 
+  // The bot posts with its own permissions, so the host must be allowed to post in that channel too
+  if (!channel.permissionsFor(interaction.member)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+    await interaction.reply({ content: `Kamu sendiri tidak bisa mengirim pesan di ${channel}, jadi giveaway tidak bisa dibuat di sana.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
   if (!duration || duration < MINUTE_MS || duration > MAX_DURATION_MS) {
     await interaction.reply({
       content: 'Durasi harus antara 1 menit sampai 30 hari. Contoh: `30m`, `2j`, `3d`, `1d12j`.',
@@ -231,7 +237,7 @@ async function handleList(interaction) {
     .sort((a, b) => a.endsAt - b.endsAt);
 
   const content = items.length
-    ? items.map((g) => `\`#${g.id}\` **${g.prize}** — ${g.ended ? 'selesai' : `berakhir ${discordTime(g.endsAt, 'R')}`} • ${g.participants.length} peserta`).join('\n')
+    ? items.slice(-15).map((g) => `\`#${g.id}\` **${truncate(g.prize, 80)}** — ${g.ended ? 'selesai' : `berakhir ${discordTime(g.endsAt, 'R')}`} • ${g.participants.length} peserta`).join('\n')
     : 'Belum ada giveaway. Mulai pakai `/giveaway mulai`.';
 
   await interaction.reply({ content, flags: MessageFlags.Ephemeral });

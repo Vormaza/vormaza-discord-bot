@@ -56,6 +56,11 @@ function answer(interaction, content) {
 async function handleCreate(interaction) {
   const timeText = interaction.options.getString('waktu');
   const text = truncate(interaction.options.getString('pesan').trim(), MAX_TEXT_LENGTH);
+  const linkProblem = require('./guard').repostLinkProblem(text);
+  if (linkProblem) {
+    await interaction.reply({ content: linkProblem, flags: MessageFlags.Ephemeral });
+    return;
+  }
   // Everyday language ("besok jam 7 malam") goes through the AI, which can take a second or two
   const { parseWhenSmart, needsAi } = require('../timeParse');
   if (needsAi(timeText)) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -97,8 +102,9 @@ async function handleList(interaction) {
     .filter((r) => r.userId === interaction.user.id && inThisServer(r, interaction))
     .sort((a, b) => a.dueAt - b.dueAt);
 
+  // Each line is shortened so the list always fits in one message
   const content = mine.length
-    ? `**Pengingat kamu:**\n${mine.map((r) => `\`#${r.id}\` ${discordTime(r.dueAt, 'R')} — ${r.text}`).join('\n')}`
+    ? `**Pengingat kamu:**\n${mine.map((r) => `\`#${r.id}\` ${discordTime(r.dueAt, 'R')} — ${truncate(r.text, 100)}`).join('\n')}`
     : 'Kamu belum punya pengingat. Buat pakai `/ingatkan buat`.';
 
   await interaction.reply({ content, flags: MessageFlags.Ephemeral });

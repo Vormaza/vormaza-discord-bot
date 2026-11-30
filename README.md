@@ -88,7 +88,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Weekly game news**: every Saturday at 10:00 WIB, an AI digest of the week's biggest game news is posted in YoiGan's #discussion, from IGN, GameSpot, PC Gamer, Eurogamer, Rock Paper Shotgun, Polygon, Gamebrott, JagatPlay, Gamedaim, and VGC. Leaks and rumors (reported by these sites, plus r/GamingLeaksAndRumours and r/LeaksAndRumors when Reddit API keys are set) get their own clearly labeled section. No piracy links or story spoilers.
 - **Steam sale calendar**: the big Steam seasonal sales and Next Fest, read from Steam's official schedule, are announced 3 days before, when they start (with discounted games from members' wishlists and Steam's top deals), and on the last day.
 - **Free games**: games that are free to keep on Epic, Steam, and GOG are announced in #general automatically, with a short Indonesian blurb written by AI.
-- **`/confess`**: anonymous confessions posted straight to #confessions (no links or pings). Admins can look up the sender of a rule-breaking confession.
+- **`/confess`**: anonymous confessions posted straight to #confessions (no links or pings). Admins can look up the sender of a rule-breaking confession, but only with a reason that is logged in the mod channel, and senders are forgotten after 30 days.
 - **`/ingatkan`**: personal reminders. Times can be written naturally (`30m`, `20:00`, `besok jam 7 malam`, `sabtu depan`), and `/mabar` and `/event` understand them too.
 - **`/help`** and **`/ping`**.
 
@@ -131,7 +131,7 @@ Command names are in Indonesian, since that's the server's main language.
 | `/wishlist tambah \| daftar \| hapus` | Steam price-drop alerts: add, list, remove |
 | `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |
 | `/sambungkata` | Word chain minigame |
-| `/confess kirim \| cek` | Anonymous confession, look up a sender *(admin)* |
+| `/confess kirim \| cek` | Anonymous confession, look up a sender with a logged reason *(admin)* |
 | `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch features such as the voice log on or off *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |

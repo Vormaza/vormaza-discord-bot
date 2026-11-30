@@ -87,7 +87,8 @@ async function isValidByAi(word) {
     return Boolean(valid);
   } catch (error) {
     require('../ai').logApiError('sambung kata word', error);
-    return false; // without the AI, only dictionary words count
+    // Without the AI the word can't be checked: accept it (not cached) rather than call a real word wrong
+    return true;
   }
 }
 

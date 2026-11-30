@@ -143,7 +143,12 @@ function takeUserTurn(guildId, userId) {
 
 // Text for a member who hit a limit
 function limitMessage(waitMs) {
-  if (waitMs === null) return 'Kuota AI bot sedang habis, coba lagi nanti ya 🙏';
+  if (waitMs === null) {
+    rollDay();
+    // Say when it comes back: the monthly cap resets on the 1st, the daily safety net at midnight
+    const when = usage.monthUsd >= AI_MONTHLY_BUDGET_USD ? 'tanggal 1 bulan depan' : 'besok jam 00.00 WIB';
+    return `Kuota AI bot sedang habis, fitur AI jalan lagi ${when} 🙏`;
+  }
   const seconds = Math.ceil(waitMs / 1000);
   const when = seconds >= 90 ? `${Math.ceil(seconds / 60)} menit` : `${seconds} detik`;
   return `Pelan-pelan ya, kamu sudah banyak pakai fitur AI barusan. Coba lagi ${when} lagi 🙏`;
@@ -172,6 +177,6 @@ setInterval(() => {
 }, 10 * MINUTE_MS).unref();
 
 module.exports = {
-  AIBudgetError, assertBudget, recordUsage, takeUserTurn, checkMemberAi, isOverBudget, estimateCost, getMonthSpend,
+  AIBudgetError, assertBudget, recordUsage, takeUserTurn, checkMemberAi, isOverBudget, estimateCost, getMonthSpend, limitMessage,
   getTodayUsage: () => (rollDay(), { ...usage }),
 };

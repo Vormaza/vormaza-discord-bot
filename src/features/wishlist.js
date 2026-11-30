@@ -142,7 +142,8 @@ function shouldNotify(item, price) {
 }
 
 async function checkWishlists(client) {
-  const guildIds = store.guildIds();
+  // Only servers the bot is still in
+  const guildIds = store.guildIds().filter((g) => client.guilds.cache.has(g));
   const appIds = [...new Set(guildIds.flatMap((g) => Object.values(store.get(g).users).flat().map((item) => item.appId)))];
   if (!appIds.length) return;
 
@@ -161,7 +162,10 @@ async function notifyGuild(client, guildId, prices) {
   const data = store.get(guildId);
   const serverName = client.guilds.cache.get(guildId)?.name ?? 'server';
   let changed = false;
+  const guild = client.guilds.cache.get(guildId);
   for (const [userId, list] of Object.entries(data.users)) {
+    // No more DMs once someone has left that server
+    if (guild && !guild.members.cache.has(userId) && !(await guild.members.fetch(userId).catch(() => null))) continue;
     const deals = [];
     for (const item of list) {
       const price = prices[item.appId];
