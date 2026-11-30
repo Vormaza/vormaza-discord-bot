@@ -729,14 +729,27 @@ async function announceMonthlyChampion(client, guildId, monthKey) {
   const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!channel) return;
 
+  // The champion's new badges go inside this post, not in a separate message at the same time
   const championMember = await channel.guild.members.fetch(champion.id).catch(() => null);
-  if (championMember) checkAchievements(client, championMember.user, championMember);
+  const achievements = require('./achievements');
+  if (championMember) achievements.holdBadges(guildId, champion.id);
+  try {
+    await postChampion(client, channel, monthKey, ranking, champion, championMember);
+  } finally {
+    if (championMember) achievements.releaseBadges(guildId, champion.id);
+  }
+}
+
+async function postChampion(client, channel, monthKey, ranking, champion, championMember) {
+  const achievements = require('./achievements');
 
   const embed = new EmbedBuilder()
     .setColor(GAME_COLOR)
     .setTitle(`🎮 Juara Minigame — ${formatMonthKey(monthKey)}`)
     .setDescription(formatBoard(ranking, 5))
     .setFooter({ text: 'Poin dari /tebak, /tebakemoji, /trivia, /sambungkata, dan pertanyaan harian' });
+  const newBadges = championMember ? achievements.previewBadgeLines(championMember.user, championMember) : [];
+  if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
 
   await channel.send({
     content: `🎮 ${(await require('../aiWriter').writeLine({
@@ -750,7 +763,8 @@ async function announceMonthlyChampion(client, guildId, monthKey) {
     embeds: [embed],
     allowedMentions: { users: [champion.id] },
   });
-  console.log(`🎮 Minigame champion ${monthKey} (${guildId}): ${champion.name}`);
+  if (championMember) checkAchievements(client, championMember.user, championMember, { announce: false });
+  console.log(`🎮 Minigame champion ${monthKey} (${channel.guild.id}): ${champion.name}`);
 }
 
 // Checks every minute whether a new month started (also catches up after downtime)
@@ -776,6 +790,7 @@ function startMinigames(client) {
 }
 
 module.exports = {
+  announceMonthlyChampion, // exported for testing
   CATEGORY_CHOICES,
   EMOJI_CATEGORY_CHOICES,
   startTebak,

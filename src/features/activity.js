@@ -13,6 +13,7 @@ const { ACTIVITY_MESSAGE_COOLDOWN_MS, VOICE_MINUTES_PER_POINT, WELCOME_BACK_AFTE
 
 // Loaded lazily to avoid a circular require (achievements reads stats from this module)
 const checkAchievements = (...args) => require('./achievements').checkAchievements(...args);
+const badges = () => require('./achievements');
 
 const WELCOME_BACK_MESSAGES = [
   'Eh {user}, lama nggak kelihatan! Welcome back 👋',
@@ -476,6 +477,7 @@ async function announceWeek(client, guildId, weekKey) {
   const data = store.get(guildId);
   if (announcing.has(guildId) || (data.lastAnnouncedWeek && data.lastAnnouncedWeek >= weekKey)) return;
   announcing.add(guildId);
+  let heldWinnerId = null;
 
   try {
     const ranking = getRanking(guildId, weekKey);
@@ -494,6 +496,9 @@ async function announceWeek(client, guildId, weekKey) {
       }
 
       if (winner) {
+        // The winner's new badges go inside this post, not in a separate message at the same time
+        badges().holdBadges(guildId, winner.id);
+        heldWinnerId = winner.id;
         await updateMotwRole(guild, winner).catch((error) => {
           console.error('Error updating Member of the Week role:', error.message);
         });
@@ -534,25 +539,27 @@ async function announceWeek(client, guildId, weekKey) {
           maxChars: 200,
           fallback: () => 'Selamat {user}, kamu **Member of the Week** minggu ini!',
         });
+        // Hall of Fame history (added before posting so the new badge counts this win; once per week on retries)
+        data.history ??= [];
+        if (!data.history.some((h) => h.week === weekKey)) {
+          data.history.push({
+            week: weekKey,
+            userId: winner.id,
+            name: getDisplayName(winner, winner.user),
+            score: winnerEntry.score,
+            messages: winnerEntry.messages,
+            voiceMinutes: winnerEntry.voiceMinutes,
+          });
+        }
+        const newBadges = badges().previewBadgeLines(winner.user, winner);
+        if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
         await channel.send({
           content: `🏆 ${line.replace('{user}', `${winner}`)}`,
           embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking, guild), topicsEmbed].filter(Boolean),
           allowedMentions: { users: [winner.id] },
         });
         console.log(`🏆 Member of the Week ${weekKey} (${guildId}): ${winner.user.tag}`);
-
-        // Hall of Fame history
-        const entry = ranking.find((e) => e.id === winner.id);
-        data.history ??= [];
-        data.history.push({
-          week: weekKey,
-          userId: winner.id,
-          name: getDisplayName(winner, winner.user),
-          score: entry.score,
-          messages: entry.messages,
-          voiceMinutes: entry.voiceMinutes,
-        });
-        checkAchievements(client, winner.user, winner);
+        checkAchievements(client, winner.user, winner, { announce: false });
       }
     }
 
@@ -564,6 +571,7 @@ async function announceWeek(client, guildId, weekKey) {
   } catch (error) {
     console.error('Error announcing Member of the Week:', error);
   } finally {
+    if (heldWinnerId) badges().releaseBadges(guildId, heldWinnerId);
     announcing.delete(guildId);
   }
 }
@@ -704,7 +712,16 @@ async function announceMonth(client, guildId, monthKey) {
     if (winner) break;
   }
   if (!winner) return;
+  // The winner's new badges go inside this post, not in a separate message at the same time
+  badges().holdBadges(guildId, winner.id);
+  try {
+    await postMonthWinner(client, guildId, monthKey, data, ranking, channel, winner);
+  } finally {
+    badges().releaseBadges(guildId, winner.id);
+  }
+}
 
+async function postMonthWinner(client, guildId, monthKey, data, ranking, channel, winner) {
   const medals = ['🥇', '🥈', '🥉'];
   const leaderboard = ranking.slice(0, LEADERBOARD_SIZE).map((entry, i) => (
     `${medals[i] ?? `**${i + 1}.**`} <@${entry.id}> — **${entry.score}** poin\n`
@@ -727,15 +744,19 @@ async function announceMonth(client, guildId, monthKey) {
     maxChars: 200,
     fallback: () => `Selamat {user}, kamu **Member of the Month** bulan ${formatMonthKey(monthKey)}!`,
   });
+  // Added before posting so the new badge counts this win (once per month on retries)
+  data.monthHistory ??= [];
+  if (!data.monthHistory.some((h) => h.month === monthKey)) {
+    data.monthHistory.push({ month: monthKey, userId: winner.id, score: winnerEntry.score });
+  }
+  const newBadges = badges().previewBadgeLines(winner.user, winner);
+  if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
   await channel.send({
     content: `🗓️ ${line.replace('{user}', `${winner}`)}`,
     embeds: [embed, await buildMonthRecapEmbed(channel.guild, monthKey, ranking).catch((error) => { console.error('Monthly recap failed:', error.message); return null; })].filter(Boolean),
     allowedMentions: { users: [winner.id] },
   });
-
-  const entry = ranking.find((e) => e.id === winner.id);
-  data.monthHistory ??= [];
-  data.monthHistory.push({ month: monthKey, userId: winner.id, score: entry.score });
+  checkAchievements(client, winner.user, winner, { announce: false });
   console.log(`🗓️ Member of the Month ${monthKey} (${guildId}): ${winner.user.tag}`);
 }
 
@@ -832,6 +853,9 @@ async function startActivityTracking(client) {
 }
 
 module.exports = {
+  // announceWeek/announceMonth exported for testing
+  announceWeek,
+  announceMonth,
   trackMessage,
   startActivityTracking,
   saveActivity,

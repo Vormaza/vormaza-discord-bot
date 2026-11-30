@@ -87,17 +87,12 @@ function badgeLabel(achievement, tier) {
   return `${TIER_EMOJI[tier]} ${achievement.emoji} ${achievement.name} (${TIER_NAMES[tier]})`;
 }
 
-// Awards any new badges in the member's server. Called after activity changes; cheap enough to run often.
-function checkAchievements(client, user, member) {
-  if (!user || user.bot) return;
-  const guildId = member?.guild?.id;
-  if (!guildId) return;
-
+// Badges a member has reached but not been given yet: { earned (full new set), fresh (to announce) }
+function findNewBadges(guildId, userId, member) {
   const data = store.get(guildId);
-  const stats = getStats(guildId, user.id, member);
-  const earned = new Set(data.earned[user.id] ?? []);
+  const stats = getStats(guildId, userId, member);
+  const earned = new Set(data.earned[userId] ?? []);
   const fresh = [];
-
   for (const achievement of ACHIEVEMENTS) {
     const tier = tierReached(achievement, stats);
     for (let t = 0; t <= tier; t++) {
@@ -107,17 +102,49 @@ function checkAchievements(client, user, member) {
       if (!achievement.silent && t === tier) fresh.push({ achievement, tier: t });
     }
   }
+  return { earned, fresh, changed: earned.size !== (data.earned[userId]?.length ?? 0) };
+}
 
-  if (earned.size === (data.earned[user.id]?.length ?? 0)) return;
+const badgeLines = (fresh) => fresh.map(({ achievement, tier }) => (
+  `**${badgeLabel(achievement, tier)}**: ${achievement.format(achievement.tiers[tier])}`
+));
+
+// While an award (Member of the Week/Month, minigame champion) is being posted, the winner's new badges
+// are held back so they go inside that post instead of arriving as a separate message at the same time
+const held = new Set();
+const holdKey = (guildId, userId) => `${guildId}:${userId}`;
+function holdBadges(guildId, userId) {
+  held.add(holdKey(guildId, userId));
+}
+function releaseBadges(guildId, userId) {
+  held.delete(holdKey(guildId, userId));
+}
+
+// The lines for badges the member would get now, without giving them yet (for an award post)
+function previewBadgeLines(user, member) {
+  const guildId = member?.guild?.id;
+  if (!user || user.bot || !guildId) return [];
+  return badgeLines(findNewBadges(guildId, user.id, member).fresh);
+}
+
+// Awards any new badges in the member's server. Called after activity changes; cheap enough to run often.
+// announce: false gives the badges without a separate message (the caller already showed them).
+function checkAchievements(client, user, member, { announce = true } = {}) {
+  if (!user || user.bot) return;
+  const guildId = member?.guild?.id;
+  if (!guildId) return;
+  if (announce && held.has(holdKey(guildId, user.id))) return; // the award post will show them
+
+  const data = store.get(guildId);
+  const { earned, fresh, changed } = findNewBadges(guildId, user.id, member);
+  if (!changed) return;
   data.earned[user.id] = [...earned];
   scheduleSave(guildId);
 
-  if (!fresh.length) return;
+  if (!announce || !fresh.length) return;
   const channel = getGuildChannel(client, guildId, 'generalChannelId');
   if (!channel) return;
-  const lines = fresh.map(({ achievement, tier }) => (
-    `**${badgeLabel(achievement, tier)}**: ${achievement.format(achievement.tiers[tier])}`
-  ));
+  const lines = badgeLines(fresh);
   require('../aiWriter').writeLine({
     serverName: channel.guild.name,
     task: 'Tulis 1 kalimat pendek untuk memberi selamat karena member dapat lencana baru. Daftar lencananya ditampilkan terpisah di bawah, jadi jangan diulang semua.',
@@ -181,4 +208,4 @@ function getEarnedBadges(guildId, userId) {
     .filter((b) => b.tier !== undefined);
 }
 
-module.exports = { checkAchievements, flushAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };
+module.exports = { checkAchievements, holdBadges, releaseBadges, previewBadgeLines, flushAchievements, getBadgeSummary, getEarnedBadges, handleLencana, getStats, ACHIEVEMENTS, tierReached, TIER_NAMES };
