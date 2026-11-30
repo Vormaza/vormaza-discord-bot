@@ -152,7 +152,7 @@ async function postFreeGames(guildId, channel, games) {
 
   try {
     await channel.send({
-      content: fresh.length > 1 ? `🎮 **Ada ${fresh.length} game gratis!**` : '🎮 **Ada game gratis!**',
+      content: fresh.length > 1 ? `## 🎁 Ada ${fresh.length} game gratis!` : '## 🎁 Ada game gratis!',
       embeds: fresh.map(buildEmbed),
       components: [buttons],
       allowedMentions: { parse: [] },

@@ -144,7 +144,7 @@ async function handleCreate(interaction) {
 
   try {
     await channel.send({
-      content: `📅 **Acara baru!** ${rolePing(event)}akan diingatkan 1 jam dan 10 menit sebelum mulai.`,
+      content: `## 📅 Acara Baru\n${rolePing(event) ? `${rolePing(event)}akan diingatkan` : 'Pengingat dikirim'} 1 jam dan 10 menit sebelum mulai.`,
       embeds: [embed],
       allowedMentions: { parse: [] }, // no ping now, only in the reminders
     });

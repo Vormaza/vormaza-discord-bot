@@ -231,7 +231,7 @@ async function checkServerWrapped(client) {
     const embed = await buildServerWrapped(client, guildId, now.year);
     const channel = getGuildChannel(client, guildId, 'generalChannelId');
     if (!embed || !channel) continue;
-    await channel.send({ content: `🎉 Rekap setahun ${channel.guild.name} sudah keluar!`, embeds: [embed], allowedMentions: { parse: [] } })
+    await channel.send({ content: `## 🎉 Rekap setahun ${channel.guild.name} sudah keluar!`, embeds: [embed], allowedMentions: { parse: [] } })
       .then(() => console.log(`🎉 Server Wrapped ${now.year} posted (${guildId})`))
       .catch((error) => console.error('Error posting server Wrapped:', error.message));
   }

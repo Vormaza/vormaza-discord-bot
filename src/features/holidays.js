@@ -116,7 +116,7 @@ async function announceToday(client, guildId) {
     if (!MAJOR_HOLIDAYS.test(holiday.name)) continue;
     const at = Date.parse(`${holiday.dateKey}T00:00:00+07:00`);
     await channel.send({
-      content: `⏳ **${HOLIDAY_COUNTDOWN_DAYS} hari lagi** menuju **${holiday.name}** (${discordTime(at, 'D')})! Ada rencana apa nih? 🎉`,
+      content: `### ⏳ ${HOLIDAY_COUNTDOWN_DAYS} hari lagi menuju ${holiday.name}\n${discordTime(at, 'D')}. Ada rencana apa nih? 🎉`,
       allowedMentions: { parse: [] },
     });
   }

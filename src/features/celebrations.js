@@ -189,7 +189,7 @@ async function announceToday(client, guildId) {
       fallback: () => getRandomItem(BIRTHDAY_MESSAGES),
     });
     await channel.send({
-      content: line.replace('{users}', joinMentions(birthdayIds)),
+      content: `## 🎂 Selamat Ulang Tahun!\n${line.replace('{users}', joinMentions(birthdayIds))}`,
       allowedMentions: { users: birthdayIds },
     });
   }
@@ -208,7 +208,7 @@ async function announceToday(client, guildId) {
       });
       content = line.replace('{user}', `<@${id}>`);
     }
-    await channel.send({ content, allowedMentions: { users: pinged } });
+    await channel.send({ content: `### 🎊 Anniversary di ${guild.name}\n${content}`, allowedMentions: { users: pinged } });
   }
 
   console.log(`🎂 Daily celebrations (${guildId}): ${birthdayIds.length} birthday(s), ${anniversaries.length} anniversary(ies)`);

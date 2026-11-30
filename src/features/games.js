@@ -745,14 +745,14 @@ async function postChampion(client, channel, monthKey, ranking, champion, champi
 
   const embed = new EmbedBuilder()
     .setColor(GAME_COLOR)
-    .setTitle(`🎮 Juara Minigame — ${formatMonthKey(monthKey)}`)
+    .setTitle('📊 Klasemen Minigame')
     .setDescription(formatBoard(ranking, 5))
     .setFooter({ text: 'Poin dari /tebak, /tebakemoji, /trivia, /sambungkata, dan pertanyaan harian' });
   const newBadges = championMember ? achievements.previewBadgeLines(championMember.user, championMember) : [];
   if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
 
   await channel.send({
-    content: `🎮 ${(await require('../aiWriter').writeLine({
+    content: `## 🎮 Juara Minigame — ${formatMonthKey(monthKey)}\n${(await require('../aiWriter').writeLine({
       serverName: channel.guild.name,
       task: `Tulis ucapan selamat singkat (1 kalimat) untuk juara minigame bulan ${formatMonthKey(monthKey)}. Sebut jumlah poinnya.`,
       facts: { bulan: formatMonthKey(monthKey), poin: champion.points, poin_peringkat_2: ranking[1]?.points ?? null },

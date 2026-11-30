@@ -202,7 +202,7 @@ async function tickGuild(client, guildId) {
       if (group.members.length > 1) {
         const channel = await client.channels.fetch(group.channelId).catch(() => null);
         await channel?.send({
-          content: `⏰ Waktunya mabar **${group.game}**! ${group.members.map((m) => `<@${m}>`).join(' ')}`,
+          content: `### ⏰ Waktunya mabar ${group.game}!\n${group.members.map((m) => `<@${m}>`).join(' ')}`,
           allowedMentions: { users: group.members },
         }).catch(() => {});
       }

@@ -511,7 +511,7 @@ async function announceWeek(client, guildId, weekKey) {
 
         const embed = new EmbedBuilder()
           .setColor(0xf1c40f)
-          .setTitle('🏆 Member of the Week')
+          .setTitle('📊 Klasemen')
           .setDescription(`**Periode:** ${formatWeekPeriod(weekKey)}\n\n${leaderboard.join('\n')}`)
           .setThumbnail(winner.displayAvatarURL())
           .setFooter({
@@ -554,7 +554,7 @@ async function announceWeek(client, guildId, weekKey) {
         const newBadges = badges().previewBadgeLines(winner.user, winner);
         if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
         await channel.send({
-          content: `🏆 ${line.replace('{user}', `${winner}`)}`,
+          content: `## 🏆 Member of the Week\n${line.replace('{user}', `${winner}`)}`,
           embeds: [embed, buildRecapEmbed(guildId, weekKey, ranking, guild), topicsEmbed].filter(Boolean),
           allowedMentions: { users: [winner.id] },
         });
@@ -730,7 +730,7 @@ async function postMonthWinner(client, guildId, monthKey, data, ranking, channel
 
   const embed = new EmbedBuilder()
     .setColor(0xe67e22)
-    .setTitle(`🗓️ Member of the Month — ${formatMonthKey(monthKey)}`)
+    .setTitle('📊 Klasemen')
     .setDescription(leaderboard.join('\n'))
     .setThumbnail(winner.displayAvatarURL())
     .setFooter({ text: 'Skor sama seperti Member of the Week, dihitung sebulan penuh' });
@@ -752,7 +752,7 @@ async function postMonthWinner(client, guildId, monthKey, data, ranking, channel
   const newBadges = badges().previewBadgeLines(winner.user, winner);
   if (newBadges.length) embed.addFields({ name: '🏅 Lencana baru', value: newBadges.join('\n') });
   await channel.send({
-    content: `🗓️ ${line.replace('{user}', `${winner}`)}`,
+    content: `## 🗓️ Member of the Month — ${formatMonthKey(monthKey)}\n${line.replace('{user}', `${winner}`)}`,
     embeds: [embed, await buildMonthRecapEmbed(channel.guild, monthKey, ranking).catch((error) => { console.error('Monthly recap failed:', error.message); return null; })].filter(Boolean),
     allowedMentions: { users: [winner.id] },
   });

@@ -154,7 +154,7 @@ function checkAchievements(client, user, member, { announce = true } = {}) {
     fallback: () => 'Selamat {user}! Kamu dapat lencana baru:',
   })
     .then((line) => channel.send({
-      content: `🏅 ${line.replace('{user}', `${user}`)}\n${lines.join('\n')}`,
+      content: `### 🏅 Lencana Baru\n${line.replace('{user}', `${user}`)}\n${lines.join('\n')}`,
       allowedMentions: { users: [user.id] },
     }))
     .catch((error) => console.error('Error announcing achievement:', error.message));
