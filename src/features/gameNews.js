@@ -2,7 +2,7 @@
 // top posts from leak/rumor subreddits) through the week, then every Saturday 10:00 WIB Claude picks the
 // most interesting ones and writes a casual Indonesian digest with source links.
 // Posted only in YoiGan's #discussion.
-const { EmbedBuilder, ChannelType } = require('discord.js');
+const { EmbedBuilder, ChannelType, MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { loadJson, saveJson } = require('../storage');
 const { generateJson, logApiError } = require('../ai');
 const { STYLE } = require('../aiWriter');
@@ -329,4 +329,48 @@ function startGameNews(client) {
   setInterval(() => checkDigest(client).catch(console.error), TICK_MS);
 }
 
-module.exports = { startGameNews, buildDigest, collect, parseFeed, checkDigest };
+// /berita kirim (admins, YoiGan only): post a digest of the last 7 days now. The Saturday digest still comes as usual.
+const MANUAL_COOLDOWN_MS = 60 * 60 * 1000;
+let lastManualAt = 0;
+
+async function handleBerita(interaction) {
+  const allowed = interaction.user.id === require('../config').OWNER_ID
+    || interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
+  if (!allowed) {
+    await interaction.reply({ content: 'Ini khusus admin.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (interaction.guildId !== YOIGAN_GUILD_ID) {
+    await interaction.reply({ content: 'Rangkuman berita game cuma ada di YoiGan.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const wait = lastManualAt + MANUAL_COOLDOWN_MS - Date.now();
+  if (wait > 0) {
+    await interaction.reply({ content: `Rangkuman baru saja dikirim. Coba lagi ${Math.ceil(wait / 60000)} menit lagi ya.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const channel = newsChannel(interaction.client);
+  if (!channel) {
+    await interaction.reply({ content: 'Channel #discussion tidak ketemu.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  lastManualAt = Date.now();
+  try {
+    const embeds = await buildDigest();
+    if (!embeds) {
+      lastManualAt = 0;
+      await interaction.editReply('Berita minggu ini belum cukup untuk dirangkum. Coba lagi nanti ya.');
+      return;
+    }
+    await channel.send({ embeds, allowedMentions: { parse: [] } });
+    console.log('🗞️  Game news digest posted manually');
+    await interaction.editReply(`✅ Rangkuman berita game sudah dikirim ke ${channel}.`);
+  } catch (error) {
+    lastManualAt = 0;
+    logApiError('game news (manual)', error);
+    await interaction.editReply('Gagal bikin rangkuman, coba lagi nanti ya 🙏');
+  }
+}
+
+module.exports = { startGameNews, buildDigest, collect, parseFeed, checkDigest, handleBerita };

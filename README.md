@@ -121,6 +121,7 @@ Command names are in Indonesian, since that's the server's main language.
 | `/daily` | Daily check-in, streak, and today's fortune |
 | `/weekly` | Weekly check-in, streak, and your week so far |
 | `/wrapped [member] [tahun]` | Year in review (YoiGan Wrapped) |
+| `/berita kirim` | Post the game news digest of the last 7 days now *(admin, YoiGan)* |
 | `/laporan` | Server report for the month so far *(admin)* |
 | `/wishlist tambah \| daftar \| hapus` | Steam price-drop alerts: add, list, remove |
 | `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |

@@ -36,6 +36,7 @@ const { handleMabar, handleMabarButton } = require('./features/mabar');
 const { handleConfess } = require('./features/confessions');
 const { handleIngatan } = require('./features/memberMemory');
 const { handleDuel, handleDuelButton } = require('./features/duel');
+const { handleBerita } = require('./features/gameNews');
 const { handleGuardButton } = require('./features/guard');
 const { getSetting } = require('./guildSettings');
 const { YOIGAN_GUILD_ID } = require('./config');
@@ -131,6 +132,11 @@ const COMMAND_DEFINITIONS = [
       .setDescription('Tahun (default: tahun ini)')
       .setMinValue(2026)
       .setMaxValue(2100)),
+  new SlashCommandBuilder()
+    .setName('berita')
+    .setDescription('Rangkuman berita game (khusus admin)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((sub) => sub.setName('kirim').setDescription('Kirim rangkuman berita game 7 hari terakhir ke #discussion sekarang')),
   new SlashCommandBuilder()
     .setName('laporan')
     .setDescription('Laporan server bulan ini (khusus admin)')
@@ -644,6 +650,7 @@ const COMMAND_HANDLERS = {
   tebakemoji: games.startTebakEmoji,
   ingatan: handleIngatan,
   duel: handleDuel,
+  berita: handleBerita,
   trivia: games.startTrivia,
   skor: games.showScores,
   aktivitas: handleAktivitas,
