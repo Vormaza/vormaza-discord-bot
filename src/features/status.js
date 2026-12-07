@@ -21,7 +21,7 @@ function buildStatuses(client) {
     { type: ActivityType.Streaming, name: 'Mention me!', url: STREAM_URL },
     memberCount && { type: ActivityType.Custom, name: 'custom', state: `👥 ${memberCount.toLocaleString('id-ID')} member YoiGan!` },
     { type: ActivityType.Custom, name: 'custom', state: '🎵 /musik putar • dengerin bareng di voice' },
-    { type: ActivityType.Custom, name: 'custom', state: '🎮 Main /tebak, /trivia, atau /tebaklagu' },
+    { type: ActivityType.Custom, name: 'custom', state: '🎮 Main /tebakgame, /tebak, /trivia, atau /tebaklagu' },
     holiday && holiday.days <= 60 && {
       type: ActivityType.Custom,
       name: 'custom',

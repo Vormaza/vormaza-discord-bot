@@ -74,6 +74,9 @@ const COMMAND_DEFINITIONS = [
       .setDescription('Kategori (kosongkan untuk acak)')
       .addChoices(...games.EMOJI_CATEGORY_CHOICES)),
   new SlashCommandBuilder()
+    .setName('tebakgame')
+    .setDescription('Tebak game dari screenshot Steam yang makin lama makin jelas (di #minigames)'),
+  new SlashCommandBuilder()
     .setName('duel')
     .setDescription('Duel trivia 1 lawan 1 (di #minigames)')
     .addSubcommand((sub) => sub
@@ -607,7 +610,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎮 Minigame',
-        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/tebakemoji\` tebak judul film, game, lagu, dll. dari emoji\n\`/trivia\` pilihan ganda pakai tombol\n\`/duel tantang\` duel trivia 1 lawan 1 (+2 poin), rekornya di \`/duel rekor\`\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nTiap jam 19.00 WIB ada **pertanyaan harian** (+3 poin). Juara bulanan diumumkan tiap tanggal 1.`,
+        value: `Di ${channel('minigamesChannelId', 'channel mana saja')}:\n\`/tebak\` tebak-tebakan, ketik jawaban di chat\n\`/tebakemoji\` tebak judul film, game, lagu, dll. dari emoji\n\`/tebakgame\` tebak game dari screenshot Steam yang makin jelas (+3 poin kalau cepat)\n\`/trivia\` pilihan ganda pakai tombol\n\`/duel tantang\` duel trivia 1 lawan 1 (+2 poin), rekornya di \`/duel rekor\`\n\`/sambungkata\` sambung kata dari suku kata terakhir\n\`/tebaklagu mulai\` tebak judul lagu dari potongan 15 detik di voice\n\`/skor\` papan skor bulan ini / sepanjang masa\nTiap jam 19.00 WIB ada **pertanyaan harian** (+3 poin). Juara bulanan diumumkan tiap tanggal 1.`,
       },
       {
         name: '🌐 Klik kanan pesan → Apps',
@@ -670,6 +673,7 @@ const COMMAND_HANDLERS = {
   rangkum: handleRangkum,
   tebak: games.startTebak,
   tebakemoji: games.startTebakEmoji,
+  tebakgame: games.startTebakGame,
   ingatan: handleIngatan,
   duel: handleDuel,
   berita: handleBerita,

@@ -35,6 +35,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **`/sambungkata`**: Indonesian word chain. Each word starts with the last syllable of the previous one (*makan → kantor → toko*). Words are checked against a list of Indonesian root words, and Claude judges affixed words (*makanan*, *bermain*); a word nobody can continue wins instantly.
 - **`/tebak`**: a guessing game. Type the answer in chat, with a hint after 30 seconds.
 - **`/tebakemoji`**: guess a movie, game, song, anime, Indonesian dish, or proverb from a row of emoji.
+- **`/tebakgame`**: guess the game from a Steam screenshot that starts as big pixels and gets clearer every 9 seconds. The sooner you get it, the more points (3 → 1). Screenshots and names come straight from Steam, with about 130 well-known games.
 - **Daily question**: every day at 19:00 WIB a question (sometimes an emoji puzzle) is posted in #minigames. It stays open for 10 minutes and the first correct answer gets 3 points.
 - **`/trivia`**: multiple-choice questions with A–D buttons.
 - **`/duel tantang`**: challenge a member to a 1v1 trivia duel (5 questions with buttons; the winner gets 2 points). **`/duel rekor`** shows the server's duel records.
@@ -115,6 +116,7 @@ Command names are in Indonesian, since that's the server's main language.
 | `/rangkum [jumlah]` | Summarize the latest messages in the channel |
 | `/tebak [kategori]` | Play the guessing game |
 | `/tebakemoji [kategori]` | Guess the title or name from emoji |
+| `/tebakgame` | Guess the game from a Steam screenshot that gets clearer |
 | `/trivia [kategori]` | Play multiple-choice trivia |
 | `/duel tantang <lawan> [kategori] \| rekor` | 1v1 trivia duel, duel records |
 | `/tebaklagu mulai \| stop` | Guess-the-song game in voice: start, stop |

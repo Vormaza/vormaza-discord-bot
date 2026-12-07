@@ -31,13 +31,16 @@ function formatSession(ms) {
   return `${seconds} detik`;
 }
 
-const relativeNow = () => `<t:${Math.floor(Date.now() / 1000)}:R>`;
-
-function sessionText(session) {
-  if (!session) return '';
-  const length = formatSession(Date.now() - session.since);
-  // Started before the bot came back online: the real session is at least this long
-  return ` · sesi **${session.approx ? `${length}+` : length}**`;
+// Each log is two lines: who did what on top, then a small grey line ("-#" subtext) with when it
+// happened and, on the way out, how long they stayed
+function logLine(headline, session) {
+  const details = [`🕒 <t:${Math.floor(Date.now() / 1000)}:R>`];
+  if (session) {
+    const length = formatSession(Date.now() - session.since);
+    // Started before the bot came back online: the real session is at least this long
+    details.push(`⏱️ Sesi ${session.approx ? `${length}+` : length}`);
+  }
+  return `${headline}\n-# ${details.join(' · ')}`;
 }
 
 function underLimit(guildId, userId) {
@@ -89,22 +92,21 @@ async function handleVoiceLog(oldState, newState) {
 
   if (!isEnabled(guild.id) || !underLimit(guild.id, userId)) return;
   const who = `<@${userId}>`;
-  const when = relativeNow();
   // Only count the session if it belongs to the channel they just left
   const session = previous?.channelId === from ? previous : null;
   const fromChannel = from ? guild.channels.cache.get(from) : null;
   const toChannel = to ? guild.channels.cache.get(to) : null;
+  const joined = logLine(`🟢 ${who} **masuk**`);
+  const left = logLine(`🔴 ${who} **keluar**`, session);
 
   if (from && to) {
     // A hidden channel is never named in the other channel's chat (it would show where someone went)
-    await post(fromChannel, isPublic(toChannel)
-      ? `🔀 ${who} pindah ke <#${to}> ${when}${sessionText(session)}`
-      : `🔴 ${who} keluar ${when}${sessionText(session)}`);
-    await post(toChannel, isPublic(fromChannel) ? `🟢 ${who} masuk dari <#${from}> ${when}` : `🟢 ${who} masuk ${when}`);
+    await post(fromChannel, isPublic(toChannel) ? logLine(`🔀 ${who} **pindah** ke <#${to}>`, session) : left);
+    await post(toChannel, isPublic(fromChannel) ? logLine(`🟢 ${who} **masuk** dari <#${from}>`) : joined);
   } else if (to) {
-    await post(toChannel, `🟢 ${who} masuk ${when}`);
+    await post(toChannel, joined);
   } else {
-    await post(fromChannel, `🔴 ${who} keluar ${when}${sessionText(session)}`);
+    await post(fromChannel, left);
   }
 }
 
