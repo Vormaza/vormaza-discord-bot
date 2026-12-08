@@ -1,6 +1,6 @@
 // /musik: play music in voice channels.
-// Sources: YouTube & SoundCloud (search or link), YouTube playlists, Spotify track links
-// (looked up on YouTube), any yt-dlp-supported link, and direct radio streams.
+// Sources: YouTube & SoundCloud (search or link), YouTube playlists, Spotify songs, playlists,
+// albums and artists (looked up on YouTube), any yt-dlp-supported link, and direct radio streams.
 // yt-dlp fetches the audio, ffmpeg decodes it, @discordjs/voice sends it to Discord.
 const { spawn, execFile } = require('node:child_process');
 const {
@@ -10,6 +10,7 @@ const {
   EmbedBuilder,
   MessageFlags,
   PermissionFlagsBits,
+  escapeMarkdown,
 } = require('discord.js');
 const {
   AudioPlayerStatus,
@@ -209,6 +210,73 @@ async function search(query, source, requestedBy) {
   return [];
 }
 
+// An error whose message is meant to be shown to the member as is
+const userError = (message) => Object.assign(new Error(message), { forUser: true });
+
+// Spotify playlist, album, or artist (top songs): the public embed page lists the songs without needing
+// a Spotify account. Songs go into the queue right away and are looked up on YouTube when their turn comes,
+// so a 50-song playlist doesn't wait for 50 searches.
+const SPOTIFY_COLLECTION = /^\/(?:intl-[\w-]+\/)?(playlist|album|artist)\/([A-Za-z0-9]{10,40})/;
+const SPOTIFY_KIND_LABELS = { playlist: 'playlist', album: 'album', artist: 'lagu populer' };
+
+async function spotifyCollection(kind, id, source, requestedBy) {
+  let entity = null;
+  try {
+    const response = await fetch(`https://open.spotify.com/embed/${kind}/${id}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.ok) {
+      const json = (await response.text()).match(/<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/s)?.[1];
+      entity = json ? JSON.parse(json)?.props?.pageProps?.state?.data?.entity : null;
+    }
+  } catch (error) {
+    console.error('[music] Spotify list failed:', error.message);
+  }
+  const list = (entity?.trackList ?? []).filter((t) => t?.title);
+  if (!list.length) throw userError(`${{ playlist: 'Playlist', album: 'Album', artist: 'Artis' }[kind]} Spotify itu tidak bisa dibuka atau kosong (mungkin privat) 😕`);
+
+  // Only an album's cover belongs to every song in it; the others get the YouTube thumbnail later
+  const images = entity.visualIdentity?.image ?? entity.coverArt?.sources ?? [];
+  const cover = kind === 'album' ? [...images].sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0))[0]?.url ?? null : null;
+  // Lookups happen one by one later, so a Spotify list may fill the whole queue (the embed lists up to 100)
+  const tracks = list.slice(0, MUSIC_MAX_QUEUE).map((t) => {
+    const artists = (t.subtitle || (kind === 'artist' ? entity.name : '') || '').trim();
+    const trackId = t.uri?.split(':')[2];
+    return {
+      title: artists ? `${artists} - ${t.title}` : t.title,
+      url: trackId ? `https://open.spotify.com/track/${trackId}` : `https://open.spotify.com/${kind}/${id}`,
+      duration: t.duration ? Math.round(t.duration / 1000) : null,
+      isLive: false,
+      source: 'Spotify',
+      thumbnail: cover,
+      uploader: artists || null,
+      requestedBy,
+      direct: false,
+      // Searched when the song is up next: first artist + title finds the right upload most often
+      lookup: artists ? `${artists.split(',')[0]} - ${t.title}` : t.title,
+      lookupSource: source,
+    };
+  });
+  tracks.collection = { kind, name: entity.name ?? entity.title ?? null, total: list.length };
+  return tracks;
+}
+
+// Find a queued Spotify song on YouTube/SoundCloud (once; later calls reuse the same lookup)
+function lookUpTrack(track) {
+  track.lookupPromise ??= (async () => {
+    const [found] = await search(track.lookup, track.lookupSource, track.requestedBy);
+    if (!found?.url) throw new Error(`not found: ${track.lookup}`);
+    track.url = found.url;
+    track.source = `Spotify → ${found.source}`;
+    track.thumbnail ??= found.thumbnail;
+    track.duration ??= found.duration;
+    delete track.lookup;
+  })();
+  track.lookupPromise.catch(() => {}); // a prefetch nobody waits for must not crash the bot
+  return track.lookupPromise;
+}
+
 // Text or link -> list of tracks
 async function resolveTracks(query, source, requestedBy) {
   if (!isUrl(query)) return search(query, source, requestedBy);
@@ -216,10 +284,12 @@ async function resolveTracks(query, source, requestedBy) {
   const url = await assertPublicUrl(query);
   const known = /(^|\.)(youtube\.com|youtu\.be|soundcloud\.com|spotify\.com|bandcamp\.com|twitch\.tv)$/i.test(url.hostname);
   if (url.hostname === 'open.spotify.com') {
-    if (/^\/(intl-\w+\/)?track\//.test(url.pathname)) {
+    if (/^\/(intl-[\w-]+\/)?track\//.test(url.pathname)) {
       return search(await spotifyToSearch(url.href), source, requestedBy);
     }
-    throw new Error('Untuk Spotify, baru link lagu (track) yang didukung, belum playlist/album.');
+    const collection = url.pathname.match(SPOTIFY_COLLECTION);
+    if (collection) return spotifyCollection(collection[1], collection[2], source, requestedBy);
+    throw userError('Dari Spotify, yang bisa diputar: link lagu, playlist, album, atau artis.');
   }
 
   try {
@@ -381,6 +451,21 @@ async function playNext(state) {
   }
 
   clearTimeout(state.idleTimer);
+  // A skip or stop during the lookup below starts a newer playNext: this one then gives up
+  const playId = (state.playId = (state.playId ?? 0) + 1);
+  if (next.lookup) {
+    try {
+      await lookUpTrack(next);
+    } catch (error) {
+      if (state.destroyed || state.playId !== playId) return;
+      console.error('[music] lookup failed:', error.message);
+      await state.textChannel.send({ content: `⚠️ **${truncate(next.title, 80)}** tidak ketemu di YouTube, lanjut ke lagu berikutnya.`, allowedMentions: { parse: [] } }).catch(() => {});
+      state.current = null;
+      playNext(state);
+      return;
+    }
+    if (state.destroyed || state.playId !== playId) return;
+  }
   try {
     const resource = createAudioResource(createStream(state, next), {
       inputType: StreamType.Raw,
@@ -394,12 +479,21 @@ async function playNext(state) {
       require('./activity').recordSongPlay(state.guildId, next.requestedBy, next.title);
       await announceNowPlaying(state);
     }
+    // Look the next Spotify song up while this one plays, so the switch is instant
+    if (state.queue[0]?.lookup) lookUpTrack(state.queue[0]);
   } catch (error) {
     console.error('[music] play failed:', error.message);
     await state.textChannel.send({ content: `⚠️ Gagal memutar **${truncate(next.title, 80)}**, lanjut ke lagu berikutnya.`, allowedMentions: { parse: [] } }).catch(() => {});
     state.current = null;
     playNext(state);
   }
+}
+
+function skipCurrent(state) {
+  if (state.loop === 'lagu') state.current = null; // skipping a looped song moves on
+  // Nothing is playing yet while a Spotify song is being looked up: move on directly
+  if (state.current && state.player.state.status === AudioPlayerStatus.Idle) playNext(state);
+  else state.player.stop(true);
 }
 
 function destroyState(guildId) {
@@ -565,7 +659,7 @@ async function handlePlay(interaction, query, source = 'otomatis') {
   } catch (error) {
     console.error('[music] resolve failed:', error.message);
     await interaction.editReply(
-      error.message.startsWith('Untuk Spotify') ? error.message : 'Lagunya tidak ketemu atau tidak bisa diputar 😕 Coba judul lain atau link langsung.',
+      error.forUser ? error.message : 'Lagunya tidak ketemu atau tidak bisa diputar 😕 Coba judul lain atau link langsung.',
     );
     return;
   } finally {
@@ -595,9 +689,16 @@ async function handlePlay(interaction, query, source = 'otomatis') {
   state.textChannel = interaction.channel;
 
   const first = added[0];
+  const collection = tracks.collection;
+  const from = collection?.name
+    ? ` dari ${SPOTIFY_KIND_LABELS[collection.kind]} Spotify **${escapeMarkdown(truncate(collection.name, 80))}**`
+    : '';
+  // Say so when the playlist had more songs than fit
+  let cut = collection && collection.total > added.length ? ` (${collection.total - added.length} lagu sisanya tidak muat)` : '';
+  if (!cut && collection?.total >= 100) cut = ' (Spotify cuma memberi 100 lagu pertama)';
   await interaction.editReply({
     content: added.length > 1
-      ? `📥 Menambahkan **${added.length} lagu** ke antrean.`
+      ? `📥 Menambahkan **${added.length} lagu**${from} ke antrean.${cut}`
       : `📥 Ditambahkan: **${truncate(first.title, 150)}** (${formatDuration(first.duration)}, ${first.source})`,
     allowedMentions: { parse: [] },
   });
@@ -655,8 +756,7 @@ async function handleMusik(interaction) {
   switch (sub) {
     case 'skip':
       await interaction.reply({ content: `⏭️ ${who} skip **${truncate(state.current?.title ?? 'lagu', 100)}**.`, allowedMentions: { parse: [] } });
-      if (state.loop === 'lagu') state.current = null; // skipping a looped song moves on
-      state.player.stop(true);
+      skipCurrent(state);
       break;
     case 'stop':
       await interaction.reply({ content: `⏹️ ${who} menghentikan musik. Sampai jumpa! 👋`, allowedMentions: { parse: [] } });
@@ -722,8 +822,7 @@ async function handleMusicButton(interaction) {
     await interaction.update({ components: [controlsRow(state)] });
   } else if (action === 'skip') {
     await interaction.deferUpdate();
-    if (state.loop === 'lagu') state.current = null;
-    state.player.stop(true);
+    skipCurrent(state);
   } else if (action === 'stop') {
     await interaction.update({ components: [] });
     await state.textChannel.send({ content: `⏹️ ${getDisplayName(interaction.member, interaction.user)} menghentikan musik. 👋`, allowedMentions: { parse: [] } }).catch(() => {});

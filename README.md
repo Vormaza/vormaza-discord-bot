@@ -44,7 +44,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **`/skor`**: leaderboard for this month or all time. The **monthly champion** is announced automatically on the 1st.
 
 ### 🎵 Music
-- **`/musik putar`**: play a song by title or link: YouTube, SoundCloud, Spotify track links (matched on YouTube), YouTube playlists, or an internet radio stream. Falls back to SoundCloud if YouTube is unavailable.
+- **`/musik putar`**: play a song by title or link: YouTube, SoundCloud, Spotify songs, playlists, albums, or artists' top songs (matched on YouTube one song at a time, so long playlists start right away), YouTube playlists, or an internet radio stream. Falls back to SoundCloud if YouTube is unavailable.
 - **`/musik radio`**: 24/7 radio presets (lofi, synthwave, jazz, and more).
 - Queue, skip, pause/resume, volume, loop, shuffle, and buttons on the "now playing" message.
 - Leaves automatically when the queue ends or everyone has left the voice channel.

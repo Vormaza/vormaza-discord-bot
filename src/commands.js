@@ -339,7 +339,7 @@ const COMMAND_DEFINITIONS = [
     .setDescription('Putar musik di voice channel')
     .addSubcommand((sub) => sub
       .setName('putar')
-      .setDescription('Putar lagu: judul, link YouTube/SoundCloud, link lagu Spotify, playlist YouTube, atau radio')
+      .setDescription('Putar lagu: judul, link YouTube/SoundCloud, lagu/playlist/album Spotify, playlist YouTube, radio')
       .addStringOption((option) => option
         .setName('lagu')
         .setDescription('Judul lagu atau link')
@@ -598,7 +598,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎵 /musik',
-        value: '`/musik putar` judul atau link (YouTube, SoundCloud, link lagu Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, plus skip, jeda, antrean, volume, ulang, dan acak.',
+        value: '`/musik putar` judul atau link (YouTube, SoundCloud, lagu/playlist/album/artis Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, plus skip, jeda, antrean, volume, ulang, dan acak.',
       },
       {
         name: '🎉 /giveaway',
