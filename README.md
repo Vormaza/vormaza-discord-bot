@@ -46,7 +46,9 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 ### 🎵 Music
 - **`/musik putar`**: play a song by title or link: YouTube, SoundCloud, Spotify songs, playlists, albums, or artists' top songs (matched on YouTube one song at a time, so long playlists start right away), YouTube playlists, or an internet radio stream. Falls back to SoundCloud if YouTube is unavailable.
 - **`/musik radio`**: 24/7 radio presets (lofi, synthwave, jazz, and more).
-- Queue, skip, pause/resume, volume, loop, shuffle, and buttons on the "now playing" message.
+- **`/musik lirik`**: lyrics of the song playing now (or any song by title), from LRCLIB. Songs with timed lyrics get a **karaoke mode**: one message that follows the song line by line, with buttons to nudge the timing.
+- **`/musik autoplay`**: when the queue runs out, keep playing songs similar to the last one (from YouTube's Mix), never repeating recent songs. Saved per server; off by default.
+- Queue, skip, pause/resume, volume, loop, shuffle, and buttons on the "now playing" message (including 🎤 lyrics).
 - Leaves automatically when the queue ends or everyone has left the voice channel.
 
 ### 🔊 Voice log

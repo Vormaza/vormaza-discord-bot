@@ -33,6 +33,8 @@ const {
   MUSIC_EMPTY_LEAVE_MS,
 } = require('../config');
 const { getDisplayName, truncate } = require('../utils');
+const { getSetting, setSetting } = require('../guildSettings');
+const lyrics = require('./lyrics');
 
 const MUSIC_COLOR = 0x1db954;
 const YTDLP_TIMEOUT_MS = 45 * 1000;
@@ -277,6 +279,77 @@ function lookUpTrack(track) {
   return track.lookupPromise;
 }
 
+// ── Autoplay ──────────────────────────────────────────────
+// When the queue runs out, keep going with a song like the last one, taken from YouTube's own "Mix" for it.
+// Off by default; /musik autoplay switches it per server.
+
+const AUTOPLAY_HISTORY = 50;
+
+function autoplayOn(guildId) {
+  return getSetting(guildId, 'musicAutoplay') === true;
+}
+
+function youtubeId(url) {
+  return String(url ?? '').match(/(?:[?&]v=|youtu\.be\/|\/shorts\/)([\w-]{11})/)?.[1] ?? null;
+}
+
+// Same song, different upload: "Hindia - Evaluasi (Official Video)" and "(Lyrics)" count as one
+const songKey = (title) => lyrics.normalize(lyrics.cleanTitle(title));
+
+function rememberPlayed(state, track) {
+  state.history ??= [];
+  state.history.push({ id: youtubeId(track.url), key: songKey(track.title) });
+  if (state.history.length > AUTOPLAY_HISTORY) state.history.shift();
+}
+
+// One similar song for `seed`, skipping anything played recently or already queued (null if none)
+function findAutoplayTrack(state, seed) {
+  state.autoplayPromise ??= (async () => {
+    try {
+      let id = youtubeId(seed.url);
+      if (!id) {
+        // SoundCloud or radio: find the song on YouTube first to get a Mix for it
+        const [found] = await search(lyrics.cleanTitle(seed.title), 'youtube', seed.requestedBy).catch(() => []);
+        id = youtubeId(found?.url);
+      }
+      if (!id) return null;
+      const mix = await runYtDlp(['--flat-playlist', '--playlist-end', '30', '--', `https://www.youtube.com/watch?v=${id}&list=RD${id}`]);
+      const playedIds = new Set([id, ...(state.history ?? []).map((h) => h.id)]);
+      const playedKeys = new Set((state.history ?? []).map((h) => h.key));
+      for (const t of [state.current, ...state.queue]) {
+        if (!t) continue;
+        playedIds.add(youtubeId(t.url));
+        playedKeys.add(songKey(t.title));
+      }
+      const candidates = (mix.entries ?? []).filter((e) => e.id && e.title
+        && !playedIds.has(e.id) && !playedKeys.has(songKey(e.title))
+        && e.live_status !== 'is_live' && (!e.duration || (e.duration >= 60 && e.duration <= 15 * 60)));
+      // A little variety: one of the closest five
+      const pick = candidates[Math.floor(Math.random() * Math.min(5, candidates.length))];
+      if (!pick) return null;
+      const track = toTrack(pick, seed.requestedBy);
+      track.url = `https://www.youtube.com/watch?v=${pick.id}`;
+      track.source = 'YouTube';
+      track.autoplay = true;
+      return track;
+    } catch (error) {
+      console.error('[music] autoplay failed:', error.message);
+      return null;
+    } finally {
+      state.autoplayPromise = null;
+    }
+  })();
+  return state.autoplayPromise;
+}
+
+// While the last song plays, line up the next autoplay song so the switch is instant
+function prepareAutoplay(state, playing) {
+  if (state.loop !== 'off' || state.queue.length || !autoplayOn(state.guildId)) return;
+  findAutoplayTrack(state, playing).then((track) => {
+    if (track && !state.destroyed && state.current === playing && !state.queue.length) state.queue.push(track);
+  });
+}
+
 // Text or link -> list of tracks
 async function resolveTracks(query, source, requestedBy) {
   if (!isUrl(query)) return search(query, source, requestedBy);
@@ -386,6 +459,7 @@ function controlsRow(state) {
     new ButtonBuilder().setCustomId('music:skip').setEmoji('⏭️').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId('music:stop').setEmoji('⏹️').setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId('music:queue').setEmoji('📜').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('music:lyrics').setEmoji('🎤').setStyle(ButtonStyle.Secondary),
   );
 }
 
@@ -399,10 +473,10 @@ function nowPlayingEmbed(state) {
     .addFields(
       { name: 'Durasi', value: formatDuration(track.duration), inline: true },
       { name: 'Sumber', value: track.source, inline: true },
-      { name: 'Diminta oleh', value: `<@${track.requestedBy.id}>`, inline: true },
+      { name: 'Diminta oleh', value: track.autoplay ? '📻 Autoplay' : `<@${track.requestedBy.id}>`, inline: true },
     )
     .setFooter({
-      text: `Volume ${state.volume}% • Ulang: ${{ off: 'mati', lagu: 'lagu ini', antrean: 'antrean' }[state.loop]} • ${state.queue.length} lagu di antrean`,
+      text: `Volume ${state.volume}% • Ulang: ${{ off: 'mati', lagu: 'lagu ini', antrean: 'antrean' }[state.loop]} • Autoplay: ${autoplayOn(state.guildId) ? 'nyala' : 'mati'} • ${state.queue.filter((t) => !t.autoplay).length} lagu di antrean`,
     });
   if (track.thumbnail) embed.setThumbnail(track.thumbnail);
   return embed;
@@ -442,6 +516,21 @@ async function playNext(state) {
   const next = state.queue.shift();
   state.current = next ?? null;
 
+  if (next) state.lastPlayed = next;
+  if (!next && state.lastPlayed && state.loop === 'off' && autoplayOn(state.guildId)) {
+    // Queue ran out before a song was lined up: find one now
+    const track = await findAutoplayTrack(state, state.lastPlayed);
+    if (state.destroyed || state.current || state.queue.length) {
+      if (!state.destroyed && !state.current) playNext(state);
+      return;
+    }
+    if (track) {
+      state.queue.push(track);
+      playNext(state);
+      return;
+    }
+  }
+
   if (!next) {
     await state.nowPlayingMessage?.edit({ components: [] }).catch(() => {});
     state.nowPlayingMessage = null;
@@ -476,11 +565,14 @@ async function playNext(state) {
     state.player.play(resource);
     // Don't re-announce (or re-count) the same song every time it loops
     if (next !== previous) {
-      require('./activity').recordSongPlay(state.guildId, next.requestedBy, next.title);
+      rememberPlayed(state, next);
+      // Autoplay picks aren't anyone's request: they don't count toward a member's activity
+      if (!next.autoplay) require('./activity').recordSongPlay(state.guildId, next.requestedBy, next.title);
       await announceNowPlaying(state);
     }
     // Look the next Spotify song up while this one plays, so the switch is instant
     if (state.queue[0]?.lookup) lookUpTrack(state.queue[0]);
+    prepareAutoplay(state, next);
   } catch (error) {
     console.error('[music] play failed:', error.message);
     await state.textChannel.send({ content: `⚠️ Gagal memutar **${truncate(next.title, 80)}**, lanjut ke lagu berikutnya.`, allowedMentions: { parse: [] } }).catch(() => {});
@@ -501,6 +593,7 @@ function destroyState(guildId) {
   if (!state) return;
   state.destroyed = true;
   states.delete(guildId);
+  state.karaoke?.stop();
   clearTimeout(state.idleTimer);
   clearTimeout(state.emptyTimer);
   killProcesses(state);
@@ -679,6 +772,8 @@ async function handlePlay(interaction, query, source = 'otomatis') {
     return;
   }
 
+  // A member's own songs replace whatever autoplay lined up
+  state.queue = state.queue.filter((t) => !t.autoplay);
   const room = MUSIC_MAX_QUEUE - state.queue.length;
   const added = tracks.slice(0, Math.max(room, 0));
   if (!added.length) {
@@ -709,7 +804,7 @@ async function handlePlay(interaction, query, source = 'otomatis') {
 function queueEmbed(state) {
   const lines = state.queue
     .slice(0, QUEUE_PAGE_SIZE)
-    .map((t, i) => `\`${i + 1}.\` ${truncate(t.title, 70)} · ${formatDuration(t.duration)}`);
+    .map((t, i) => `\`${i + 1}.\` ${t.autoplay ? '📻 ' : ''}${truncate(t.title, 70)} · ${formatDuration(t.duration)}`);
   const rest = state.queue.length - QUEUE_PAGE_SIZE;
   if (rest > 0) lines.push(`…dan ${rest} lagu lainnya`);
 
@@ -732,6 +827,8 @@ async function handleMusik(interaction) {
     const station = RADIO_STATIONS[interaction.options.getString('stasiun')];
     return handlePlay(interaction, station.query, 'youtube');
   }
+  if (sub === 'lirik') return handleLyrics(interaction, state, interaction.options.getString('judul')?.trim() || null);
+  if (sub === 'autoplay') return handleAutoplay(interaction, state, interaction.options.getBoolean('nyala'));
   if (sub === 'antrean') {
     if (!state) {
       await interaction.reply({ content: 'Antrean kosong.', flags: MessageFlags.Ephemeral });
@@ -803,6 +900,113 @@ async function handleMusik(interaction) {
   return undefined;
 }
 
+// /musik lirik: lyrics of the song playing now, or of any song by title
+async function handleLyrics(interaction, state, query) {
+  const track = state?.current;
+  if (!query && !track) {
+    await interaction.reply({ content: 'Lagi tidak ada musik yang diputar. Isi `judul` untuk cari lirik lagu apa saja, misalnya `/musik lirik judul: hindia evaluasi`.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (!query && (track.isLive || track.direct)) {
+    await interaction.reply({ content: 'Radio dan live stream tidak punya lirik. Isi `judul` untuk cari lirik lagu tertentu.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.deferReply();
+  let result;
+  try {
+    if (query) {
+      result = await lyrics.findByQuery(query);
+    } else {
+      if (track.lyrics === undefined) track.lyrics = await lyrics.findForTrack(track);
+      result = track.lyrics;
+    }
+  } catch (error) {
+    console.error('[music] lyrics failed:', error.message);
+    await interaction.editReply('Gagal mengambil lirik, coba lagi sebentar lagi ya 🙏');
+    return;
+  }
+  if (!result) {
+    await interaction.editReply({
+      content: query
+        ? `Lirik untuk **${escapeMarkdown(truncate(query, 100))}** tidak ketemu 😕`
+        : `Lirik **${escapeMarkdown(truncate(track.title, 100))}** tidak ketemu 😕 Coba cari manual: \`/musik lirik judul: artis judul lagu\`.`,
+      allowedMentions: { parse: [] },
+    });
+    return;
+  }
+  // Karaoke follows the song playing now, so it is only offered for that song
+  const karaoke = !query && result.syncedLyrics && state.current === track;
+  await interaction.editReply({
+    embeds: [lyrics.lyricsEmbed(result)],
+    components: karaoke
+      ? [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('music:karaoke').setLabel('Mode karaoke').setEmoji('🎤').setStyle(ButtonStyle.Primary))]
+      : [],
+    allowedMentions: { parse: [] },
+  });
+}
+
+function karaokeRow() {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('music:kmin').setLabel('Lirik telat').setEmoji('⏪').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('music:kplus').setLabel('Lirik kecepetan').setEmoji('⏩').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('music:kstop').setLabel('Tutup').setEmoji('⏹️').setStyle(ButtonStyle.Secondary),
+  );
+}
+
+// Live lyrics that follow the song: one per server, a new one replaces the old
+async function handleKaraokeButton(interaction, state, action) {
+  if (action === 'karaoke') {
+    const track = state.current;
+    const result = track?.lyrics;
+    if (!result?.syncedLyrics) {
+      await interaction.reply({ content: 'Lagunya sudah ganti. Pakai `/musik lirik` lagi ya.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await interaction.deferUpdate();
+    state.karaoke?.stop();
+    const message = await interaction.channel.send({
+      embeds: [lyrics.karaokeEmbed(result, lyrics.parseSynced(result.syncedLyrics), -1, 0)],
+      components: [karaokeRow()],
+    }).catch(() => null);
+    if (!message) return;
+    state.karaokeMessageId = message.id;
+    state.karaoke = lyrics.runKaraoke({
+      message,
+      result,
+      getPosition: () => state.resource?.playbackDuration ?? 0,
+      isPlaying: () => !state.destroyed && state.current === track,
+      components: [karaokeRow()],
+    });
+    return;
+  }
+  // The shift and close buttons only work on the karaoke that is still running
+  if (!state.karaoke || interaction.message.id !== state.karaokeMessageId) {
+    await interaction.reply({ content: 'Karaoke ini sudah selesai.', flags: MessageFlags.Ephemeral });
+    return;
+  }
+  await interaction.deferUpdate();
+  // "Lyrics late" means the song is further along than the lyrics think: move them forward
+  if (action === 'kmin') state.karaoke.shift(1000);
+  else if (action === 'kplus') state.karaoke.shift(-1000);
+  else {
+    state.karaoke.stop();
+    state.karaoke = null;
+  }
+}
+
+// /musik autoplay nyala:true|false (saved per server)
+async function handleAutoplay(interaction, state, on) {
+  if (state && !(await requireSameChannel(interaction, state))) return;
+  await setSetting(interaction.guildId, 'musicAutoplay', on);
+  if (state) {
+    if (on && state.current) prepareAutoplay(state, state.current);
+    if (!on) state.queue = state.queue.filter((t) => !t.autoplay);
+  }
+  await interaction.reply(on
+    ? '📻 Autoplay **nyala**: kalau antrean habis, aku lanjut putar lagu yang mirip dengan lagu terakhir.'
+    : '📻 Autoplay **mati**: musik berhenti kalau antrean habis.');
+}
+
 // Buttons on the "now playing" message
 async function handleMusicButton(interaction) {
   const action = interaction.customId.split(':')[1];
@@ -814,7 +1018,15 @@ async function handleMusicButton(interaction) {
       : { content: 'Antrean kosong.', flags: MessageFlags.Ephemeral });
     return;
   }
+  if (action === 'lyrics') {
+    await handleLyrics(interaction, state, null);
+    return;
+  }
   if (!(await requireSameChannel(interaction, state))) return;
+  if (['karaoke', 'kmin', 'kplus', 'kstop'].includes(action)) {
+    await handleKaraokeButton(interaction, state, action);
+    return;
+  }
 
   if (action === 'pause') {
     if (state.player.state.status === AudioPlayerStatus.Paused) state.player.unpause();

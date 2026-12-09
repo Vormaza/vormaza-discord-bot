@@ -396,6 +396,20 @@ const COMMAND_DEFINITIONS = [
         .setName('nomor')
         .setDescription('Nomor lagu (lihat di /musik antrean)')
         .setMinValue(1)
+        .setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('lirik')
+      .setDescription('Lirik lagu yang sedang diputar (ada mode karaoke), atau cari lirik lagu apa saja')
+      .addStringOption((option) => option
+        .setName('judul')
+        .setDescription('Kosongkan untuk lagu yang sedang diputar, atau tulis artis + judul')
+        .setMaxLength(200)))
+    .addSubcommand((sub) => sub
+      .setName('autoplay')
+      .setDescription('Lanjut putar lagu yang mirip kalau antrean habis')
+      .addBooleanOption((option) => option
+        .setName('nyala')
+        .setDescription('Nyalakan atau matikan')
         .setRequired(true))),
   new SlashCommandBuilder()
     .setName('giveaway')
@@ -598,7 +612,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎵 /musik',
-        value: '`/musik putar` judul atau link (YouTube, SoundCloud, lagu/playlist/album/artis Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, plus skip, jeda, antrean, volume, ulang, dan acak.',
+        value: '`/musik putar` judul atau link (YouTube, SoundCloud, lagu/playlist/album/artis Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, `/musik lirik` lirik lagu (plus mode karaoke yang ikut lagu), `/musik autoplay` lanjut lagu mirip kalau antrean habis, plus skip, jeda, antrean, volume, ulang, dan acak.',
       },
       {
         name: '🎉 /giveaway',
