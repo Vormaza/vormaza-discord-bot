@@ -28,6 +28,7 @@ const report = require('./features/report');
 const { handleAfk } = require('./features/afk');
 const { handleHariLibur } = require('./features/holidays');
 const songQuiz = require('./features/songQuiz');
+const moderation = require('./features/moderation');
 const { handleDaily, handleWeekly } = require('./features/streaks');
 const { handleWrapped } = require('./features/wrapped');
 const { handleLaporan } = require('./features/monthlyReport');
@@ -412,6 +413,41 @@ const COMMAND_DEFINITIONS = [
         .setDescription('Nyalakan atau matikan')
         .setRequired(true))),
   new SlashCommandBuilder()
+    .setName('warn')
+    .setDescription('Peringatan untuk member (khusus mod)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .addSubcommand((sub) => sub
+      .setName('beri')
+      .setDescription('Beri peringatan: member dapat DM, 3 peringatan aktif = timeout otomatis')
+      .addUserOption((option) => option.setName('member').setDescription('Member yang diberi peringatan').setRequired(true))
+      .addStringOption((option) => option.setName('alasan').setDescription('Alasannya (dikirim ke member)').setMaxLength(300).setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('lihat')
+      .setDescription('Lihat riwayat peringatan member')
+      .addUserOption((option) => option.setName('member').setDescription('Member yang dicek').setRequired(true)))
+    .addSubcommand((sub) => sub
+      .setName('hapus')
+      .setDescription('Hapus satu peringatan')
+      .addUserOption((option) => option.setName('member').setDescription('Member yang peringatannya dihapus').setRequired(true))
+      .addIntegerOption((option) => option.setName('nomor').setDescription('Nomor peringatan (lihat di /warn lihat)').setMinValue(1).setRequired(true))),
+  new SlashCommandBuilder()
+    .setName('bersihkan')
+    .setDescription('Hapus pesan satu member dalam rentang waktu tertentu (khusus mod)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addUserOption((option) => option.setName('member').setDescription('Pesan siapa yang dihapus').setRequired(true))
+    .addIntegerOption((option) => option
+      .setName('waktu')
+      .setDescription('Sejak kapan')
+      .addChoices(...moderation.PURGE_WINDOWS)
+      .setRequired(true))
+    .addStringOption((option) => option
+      .setName('lingkup')
+      .setDescription('Di mana (default: channel ini saja)')
+      .addChoices(
+        { name: 'Channel ini saja', value: 'channel' },
+        { name: 'Semua channel', value: 'semua' },
+      )),
+  new SlashCommandBuilder()
     .setName('giveaway')
     .setDescription('Adakan giveaway (khusus admin)')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents)
@@ -619,6 +655,10 @@ async function handleHelp(interaction) {
         value: 'Admin bisa mengadakan giveaway. Klik **Ikut 🎉**, pemenang diundi otomatis saat waktunya habis.',
       },
       {
+        name: '🛡️ /warn & 🧹 /bersihkan (khusus mod)',
+        value: '`/warn beri` peringatan + DM ke member; 3 peringatan aktif (30 hari) = timeout otomatis 1 jam, lalu 1 hari, lalu 7 hari. `/bersihkan` hapus pesan satu member dari 15 menit sampai 7 hari terakhir, di channel ini atau semua channel. Semua tercatat di channel mod.',
+      },
+      {
         name: '📝 /rangkum [jumlah]',
         value: 'Rangkum obrolan terakhir di channel, buat yang ketinggalan.',
       },
@@ -717,6 +757,8 @@ const COMMAND_HANDLERS = {
   sambungkata: games.startSambungKata,
   confess: handleConfess,
   pengaturan: handlePengaturan,
+  warn: moderation.handleWarn,
+  bersihkan: moderation.handleBersihkan,
 };
 
 async function registerCommands(client) {

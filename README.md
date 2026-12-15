@@ -101,6 +101,11 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Every other unknown link** (anything not on a list of common safe sites) is judged by Claude; when unsure, it's treated as safe.
 - The message is deleted, the sender is timed out and told how to secure their account, and #mod gets a report with an **undo** button. Admins and mods are never touched. Brand-new accounts and join raids are reported to #mod too.
 
+### 🧹 Moderation tools (mods)
+- **`/warn beri`**: give a member a warning with a reason; they get a DM about it. Warnings expire after 30 days, and 3 active warnings mean an automatic timeout: 1 hour, then 1 day for the 4th, then 7 days. `/warn lihat` shows the history, `/warn hapus` removes one.
+- **`/bersihkan`**: delete one member's messages from the last 15 minutes up to 7 days, in this channel or in every channel and active thread. Only channels where both the bot and the mod may manage messages are touched.
+- Both are logged in #mod.
+
 ### 🛡️ For the owner
 - **Monthly report**: on the 1st of every month, the owner gets a DM with last month's numbers (members joined/left, messages, voice hours, busiest and quietest channels, busiest hour, top members, pending suggestions) plus an AI analysis with suggestions. **`/laporan`** *(admin)* shows the month so far.
 - **Automatic backups**: every night at 03:00 WIB all data is backed up to `data/backups/` (the last 14 are kept), and every Sunday the backup is sent to the owner by DM.
@@ -137,7 +142,9 @@ Command names are in Indonesian, since that's the server's main language.
 | `/sambungkata` | Word chain minigame |
 | `/confess kirim \| cek` | Anonymous confession, look up a sender with a logged reason *(admin)* |
 | `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch features such as the voice log on or off *(admin)* |
-| `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove |
+| `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus \| lirik \| autoplay` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove, lyrics (with karaoke), autoplay |
+| `/warn beri \| lihat \| hapus` | Warnings with a DM and automatic timeouts *(mod)* |
+| `/bersihkan <member> <waktu> [lingkup]` | Delete a member's recent messages in this channel or everywhere *(mod)* |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |
 | `/lagimain [game]` | Who's playing what right now |
