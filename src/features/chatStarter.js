@@ -17,7 +17,8 @@ const prompt = (serverName) => `Kamu ChatVM, bot server Discord Indonesia "${ser
 Tulis SATU pertanyaan ringan untuk memancing obrolan: seputar game, kebiasaan gaming, anime/film, makanan, atau kehidupan sehari-hari.
 - Bahasa Indonesia santai, maksimal 2 kalimat, boleh 1 emoji.
 - Harus gampang dijawab siapa saja (bukan trivia), tidak sensitif (politik, agama, SARA), tidak cringe.
-- Jangan mirip pertanyaan di daftar "sudah_pernah".`;
+- Jangan mirip pertanyaan di daftar "sudah_pernah".
+- Sesuaikan dengan "tanggal" dan "jam_wib". Sebut puasa, sahur, atau buka puasa HANYA kalau "bulan_ramadan" true.`;
 
 const SCHEMA = {
   type: 'object',
@@ -81,7 +82,12 @@ async function checkGuild(client, guildId) {
   try {
     ({ question } = await generateJson({
       system: prompt(channel.guild.name),
-      content: JSON.stringify({ jam_wib: hour, sudah_pernah: state.questions.slice(-REMEMBER_QUESTIONS) }),
+      content: JSON.stringify({
+        tanggal: getWibDateKey(),
+        jam_wib: hour,
+        bulan_ramadan: require('./ramadan').isRamadanToday(),
+        sudah_pernah: state.questions.slice(-REMEMBER_QUESTIONS),
+      }),
       schema: SCHEMA,
       maxTokens: 2048,
       effort: 'low',

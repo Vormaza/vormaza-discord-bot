@@ -31,6 +31,7 @@ const songQuiz = require('./features/songQuiz');
 const moderation = require('./features/moderation');
 const lockdown = require('./features/lockdown');
 const ramadan = require('./features/ramadan');
+const invites = require('./features/invites');
 const { handleDaily, handleWeekly } = require('./features/streaks');
 const { handleWrapped } = require('./features/wrapped');
 const { handleLaporan } = require('./features/monthlyReport');
@@ -263,6 +264,7 @@ const COMMAND_DEFINITIONS = [
           { name: 'Log voice (masuk/keluar/pindah voice di chat voice channel)', value: 'voiceLog' },
           { name: 'Log pesan (pesan dihapus/diedit dicatat untuk mod)', value: 'messageLog' },
           { name: 'Pengingat Ramadan (sahur, imsak, buka puasa)', value: 'ramadan' },
+          { name: 'Terima kasih booster (ucapan saat ada yang boost server)', value: 'boostThanks' },
         )
         .setRequired(true))
       .addBooleanOption((option) => option
@@ -481,6 +483,14 @@ const COMMAND_DEFINITIONS = [
         { name: 'Semua channel yang terkunci', value: 'semua' },
       )),
   new SlashCommandBuilder()
+    .setName('undangan')
+    .setDescription('Siapa mengajak siapa ke server ini')
+    .addSubcommand((sub) => sub.setName('top').setDescription('Member yang paling banyak mengajak teman (yang masih bertahan)'))
+    .addSubcommand((sub) => sub
+      .setName('cek')
+      .setDescription('Lihat siapa yang mengajak seseorang, dan berapa orang yang dia ajak')
+      .addUserOption((option) => option.setName('member').setDescription('Kosongkan untuk dirimu sendiri'))),
+  new SlashCommandBuilder()
     .setName('jadwalsholat')
     .setDescription('Jadwal sholat hari ini, termasuk imsak dan buka puasa')
     .addStringOption((option) => option
@@ -688,7 +698,7 @@ async function handleHelp(interaction) {
       },
       {
         name: '🎵 /musik',
-        value: '`/musik putar` judul atau link (YouTube, SoundCloud, lagu/playlist/album/artis Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, `/musik lirik` lirik lagu (plus mode karaoke yang ikut lagu), `/musik autoplay` lanjut lagu mirip kalau antrean habis, plus skip, jeda, antrean, volume, ulang, dan acak.',
+        value: '`/musik putar` judul atau link (YouTube, SoundCloud, lagu/playlist/album/artis Spotify, playlist YouTube, radio), `/musik radio` radio 24/7, `/musik lirik` lirik lagu (plus mode karaoke yang ikut lagu), `/musik autoplay` lanjut lagu mirip kalau antrean habis, plus skip, jeda, antrean, volume, ulang, dan acak. Bisa juga lewat chat: "ChatVM, puterin lagu Hindia", "skip", "kecilin volumenya".',
       },
       {
         name: '🎉 /giveaway',
@@ -715,8 +725,8 @@ async function handleHelp(interaction) {
         value: `Setiap Senin jam 00.00 WIB, member paling aktif di chat dan voice minggu itu diumumkan di ${general} (plus rekap server dan topik obrolan minggu itu) dan dapat role Member of the Week. Cek posisimu pakai \`/aktivitas\`.`,
       },
       {
-        name: '💤 /afk, 📅 /harilibur & 🕌 /jadwalsholat',
-        value: '`/afk` tandai kamu sedang AFK, yang mention kamu akan diberi tahu. `/harilibur` hari libur terdekat. `/jadwalsholat [kota]` imsak, sholat, dan buka puasa. Saat Ramadan ada pengingat sahur, imsak, dan buka (Jabodetabek); reply pengingatnya untuk tanya kota lain.',
+        name: '💤 /afk, 📅 /harilibur, 🕌 /jadwalsholat & 📨 /undangan',
+        value: '`/afk` tandai kamu sedang AFK, yang mention kamu akan diberi tahu. `/harilibur` hari libur terdekat. `/jadwalsholat [kota]` imsak, sholat, dan buka puasa. Saat Ramadan ada pengingat sahur, imsak, dan buka (Jabodetabek); reply pengingatnya untuk tanya kota lain. `/undangan top` siapa paling banyak mengajak teman, `/undangan cek` siapa yang mengajak seseorang.',
       },
       {
         name: '⏰ /ingatkan',
@@ -802,6 +812,7 @@ const COMMAND_HANDLERS = {
   kunci: lockdown.handleKunci,
   buka: lockdown.handleBuka,
   jadwalsholat: ramadan.handleJadwalSholat,
+  undangan: invites.handleUndangan,
 };
 
 async function registerCommands(client) {

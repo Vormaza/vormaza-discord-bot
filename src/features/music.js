@@ -1082,7 +1082,67 @@ function hasActiveSession(guildId) {
   return states.has(guildId);
 }
 
+// ── Chat control ("ChatVM, puterin lagu Hindia", "skip dong") ──────────────
+// Runs a /musik subcommand for a chat message: same checks (in voice, same channel, limits) and same
+// result, but what the command would reply comes back as text for the AI to tell the member.
+const CHAT_ACTIONS = ['putar', 'radio', 'skip', 'stop', 'jeda', 'lanjut', 'antrean', 'sekarang', 'volume', 'ulang', 'acak', 'hapus', 'autoplay'];
+const LOOP_MODES = ['off', 'lagu', 'antrean'];
+
+function replyText(payload) {
+  if (typeof payload === 'string') return payload;
+  const parts = [payload?.content];
+  for (const embed of payload?.embeds ?? []) {
+    const data = embed.data ?? embed;
+    parts.push(data.title, data.description, ...(data.fields ?? []).map((f) => `${f.name}: ${f.value}`));
+  }
+  return parts.filter(Boolean).join('\n');
+}
+
+async function runFromChat(message, action, input = {}) {
+  if (!CHAT_ACTIONS.includes(action)) return `Unknown action. Use one of: ${CHAT_ACTIONS.join(', ')}.`;
+  const query = String(input.query ?? '').trim().slice(0, 200);
+  if (action === 'putar' && !query) return 'Need a song title, artist, or link to play.';
+  if (action === 'radio' && !RADIO_STATIONS[input.station]) return `Unknown station. Stations: ${Object.keys(RADIO_STATIONS).join(', ')}.`;
+  if (action === 'ulang' && !LOOP_MODES.includes(input.mode)) return `Loop mode must be one of: ${LOOP_MODES.join(', ')}.`;
+  if (action === 'hapus' && !(Number.isInteger(input.number) && input.number >= 1)) return 'Need the queue number to remove.';
+
+  const values = {
+    lagu: query,
+    sumber: 'otomatis',
+    stasiun: input.station,
+    persen: Math.min(100, Math.max(1, Math.round(Number(input.volume) || MUSIC_DEFAULT_VOLUME))),
+    mode: input.mode,
+    nomor: input.number,
+    nyala: input.on !== false,
+  };
+  const replies = [];
+  const capture = async (payload) => { replies.push(replyText(payload)); };
+  const fake = {
+    guildId: message.guildId,
+    guild: message.guild,
+    member: message.member,
+    user: message.author,
+    channel: message.channel,
+    channelId: message.channelId,
+    client: message.client,
+    options: {
+      getSubcommand: () => action,
+      getString: (name) => values[name] ?? null,
+      getInteger: (name) => values[name] ?? null,
+      getBoolean: (name) => values[name] ?? null,
+    },
+    reply: capture,
+    deferReply: async () => {},
+    editReply: capture,
+    followUp: capture,
+  };
+  await handleMusik(fake);
+  return replies.filter(Boolean).join('\n') || 'Done.';
+}
+
 module.exports = {
+  runFromChat,
+  CHAT_ACTIONS,
   RADIO_CHOICES,
   getNowPlaying,
   hasActiveSession,

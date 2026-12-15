@@ -38,9 +38,10 @@ async function buildCardImage(user, member, guildId) {
   const topScore = getRanking(guildId, getWeekKey())[0]?.score ?? 0;
   const birthday = getBirthdayText(guildId, user.id);
 
-  const joined = member.joinedTimestamp
+  const joinedText = member.joinedTimestamp
     ? `Gabung ${formatJoinDate(member.joinedTimestamp)} • ${formatMembership(member.joinedTimestamp)}`
     : 'Tanggal gabung tidak diketahui';
+  const joined = member.premiumSince ? `${joinedText} • Server Booster` : joinedText;
 
   const png = await renderProfileCard({
     name: getDisplayName(member, user),
@@ -107,7 +108,19 @@ function buildCardEmbed(user, member, guildId) {
       },
       { name: '🔥 Streak', value: `${streaks.dailyCurrent} hari • ${streaks.weeklyCurrent} minggu`, inline: true },
       { name: '🏅 Lencana', value: badges || 'Belum ada. Cek progresnya di `/lencana`.' },
-    );
+    )
+    .addFields(boosterField(member, guildId) ?? []);
+}
+
+// "💜 Server Booster" while boosting: since when, and how many boosts the bot has seen
+function boosterField(member, guildId) {
+  if (!member.premiumSince) return null;
+  const seen = require('./boosts').boostInfo(guildId, member.id);
+  return {
+    name: '💜 Server Booster',
+    value: `Sejak ${discordTime(member.premiumSinceTimestamp, 'D')}${seen?.count > 1 ? ` • ${seen.count}x boost` : ''}`,
+    inline: true,
+  };
 }
 
 async function handleProfil(interaction) {

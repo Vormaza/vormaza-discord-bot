@@ -126,7 +126,11 @@ async function handleMemberJoin(member) {
       maxChars: 140,
       fallback: () => buildWelcomeMessage('{user}', serverName),
     });
-    await channel.send({ content: line.replace('{user}', `${member}`), allowedMentions: { users: [member.id] } });
+    // Who brought them in, when the invite tracker knows (shown by name, no ping)
+    const join = await require('./invites').inviterOf(member.guild.id, member.id, 5000).catch(() => null);
+    const inviter = join?.inviterId && join.inviterId !== member.id ? member.guild.members.cache.get(join.inviterId) : null;
+    const invitedLine = inviter ? `\n-# Diajak oleh **${escapeMarkdown(getDisplayName(inviter))}** 🤝` : '';
+    await channel.send({ content: line.replace('{user}', `${member}`) + invitedLine, allowedMentions: { users: [member.id] } });
     sendWelcomeDm(member).catch((error) => console.error('Welcome DM failed:', error.message));
     console.log(`👋 Welcomed new member: ${member.user.tag}`);
   } catch (error) {

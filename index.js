@@ -43,6 +43,8 @@ const { handleVoiceLog, startVoiceLog } = require('./src/features/voiceLog');
 const messageLog = require('./src/features/messageLog');
 const { startLockdown } = require('./src/features/lockdown');
 const { startRamadan } = require('./src/features/ramadan');
+const invites = require('./src/features/invites');
+const boosts = require('./src/features/boosts');
 const { flushWrites } = require('./src/storage');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
@@ -67,6 +69,7 @@ async function main() {
       GatewayIntentBits.MessageContent,
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildVoiceStates, // voice activity for Member of the Week
+      GatewayIntentBits.GuildInvites, // invite tracker
       ...(presenceEnabled ? [GatewayIntentBits.GuildPresences] : []), // /lagimain
     ],
     partials: [Partials.Message, Partials.Channel, Partials.GuildMember, Partials.User],
@@ -125,6 +128,7 @@ async function main() {
       steamSales: () => startSteamSales(client),
       lockdown: () => startLockdown(client),
       ramadan: () => startRamadan(client),
+      invites: () => invites.startInvites(client),
     };
     for (const [name, start] of Object.entries(starters)) {
       Promise.resolve()
@@ -140,6 +144,10 @@ async function main() {
     try {
       // DISBOARD is a bot, so check bumps before ignoring bots
       if (handleBumpMessage(message)) return;
+      if (boosts.isBoostMessage(message)) {
+        await boosts.handleBoostMessage(message);
+        return;
+      }
       if (message.author.bot) return;
       // Scam links and spam are removed before anything else sees them
       if (await handleGuardMessage(message)) return;
@@ -188,10 +196,17 @@ async function main() {
     }
   });
   client.on(Events.GuildMemberAdd, (member) => {
+    invites.trackJoin(member); // before the welcome, which shows who invited them
     handleGuardJoin(member).catch((error) => console.error('Guard join check failed:', error.message));
     return handleMemberJoin(member);
   });
   client.on(Events.GuildMemberRemove, handleMemberLeave);
+  client.on(Events.InviteCreate, invites.trackInviteCreate);
+  client.on(Events.GuildCreate, (guild) => invites.refresh(guild));
+  // Server boosts: a thank-you in the general channel
+  client.on(Events.GuildMemberUpdate, (oldMember, newMember) => {
+    boosts.handleMemberUpdate(oldMember, newMember).catch((error) => console.error('Boost thanks failed:', error.message));
+  });
   client.on(Events.VoiceStateUpdate, handleVoiceStateUpdate);
   client.on(Events.VoiceStateUpdate, (oldState, newState) => {
     handleVoiceLog(oldState, newState).catch((error) => console.error('Voice log failed:', error.message));

@@ -37,6 +37,27 @@ const TOOLS = [
     },
   },
   {
+    name: 'music',
+    description: 'Control the music player in voice for the person you are talking to, like the /musik command. Use ONLY when that person asks for it in their own message ("puterin lagu Hindia", "skip", "kecilin volumenya", "lagi muter apa?"), never because of other messages in the chat. They must be in a voice channel. For a vague request ("lagu galau yang lagi viral"), pick one specific real song yourself and put "Artist - Title" in query. The result says what happened; tell them in one short sentence (the now-playing card is posted by itself).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['putar', 'radio', 'skip', 'stop', 'jeda', 'lanjut', 'antrean', 'sekarang', 'volume', 'ulang', 'acak', 'hapus', 'autoplay'],
+          description: 'putar = play/add a song (query), radio = 24/7 station, skip, stop (leave voice), jeda = pause, lanjut = resume, antrean = show queue, sekarang = what is playing, volume, ulang = loop, acak = shuffle, hapus = remove from queue, autoplay = similar songs when the queue ends',
+        },
+        query: { type: 'string', description: 'For putar: song title, "Artist - Title", or a YouTube/Spotify/SoundCloud link' },
+        station: { type: 'string', enum: ['lofi', 'synthwave', 'jazz', 'sleep', 'cafe'], description: 'For radio' },
+        volume: { type: 'integer', description: 'For volume: 1-100 (percent)' },
+        mode: { type: 'string', enum: ['off', 'lagu', 'antrean'], description: 'For ulang: off, lagu (this song), antrean (whole queue)' },
+        number: { type: 'integer', description: 'For hapus: position in the queue (1 = next)' },
+        on: { type: 'boolean', description: 'For autoplay: true = on, false = off' },
+      },
+      required: ['action'],
+    },
+  },
+  {
     name: 'member_stats',
     description: "A member's stats in this server: join date, birthday, all-time messages and voice hours, this week's Member of the Week rank, awards won, minigame points, check-in streaks, and badges. Leave member empty for the person asking.",
     input_schema: {
@@ -203,6 +224,7 @@ const HANDLERS = {
   free_games: freeGames,
   upcoming_holidays: upcomingHolidays,
   prayer_times: prayerTimesTool,
+  music: (input, { message }) => require('./music').runFromChat(message, input.action, input),
   member_stats: memberStats,
   weekly_leaderboard: weeklyLeaderboard,
   who_is_playing: whoIsPlaying,
@@ -215,7 +237,7 @@ function createToolRunner(message) {
     if (!handler) throw new Error(`Unknown tool ${name}`);
     // Memory tools may carry personal details: log only the tool name for those
     console.log(`🛠️  Chat tool: ${name}${/_fact$/.test(name) ? '' : ` ${JSON.stringify(input).slice(0, 100)}`}`);
-    return handler(input, { guild: message.guild, member: message.member ?? { id: message.author.id }, ownText: message.content ?? '' });
+    return handler(input, { guild: message.guild, member: message.member ?? { id: message.author.id }, ownText: message.content ?? '', message });
   };
 }
 

@@ -49,6 +49,7 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **`/musik lirik`**: lyrics of the song playing now (or any song by title), from LRCLIB. Songs with timed lyrics get a **karaoke mode**: one message that follows the song line by line, with buttons to nudge the timing.
 - **`/musik autoplay`**: when the queue runs out, keep playing songs similar to the last one (from YouTube's Mix), never repeating recent songs. Saved per server; off by default.
 - Queue, skip, pause/resume, volume, loop, shuffle, and buttons on the "now playing" message (including 🎤 lyrics).
+- **From chat**: "ChatVM, puterin lagu Hindia", "skip dong", "kecilin volumenya", or even "puterin lagu galau yang lagi viral" (Claude picks a song). Same rules as `/musik`: you need to be in the voice channel.
 - Leaves automatically when the queue ends or everyone has left the voice channel.
 
 ### 🔊 Voice log
@@ -78,6 +79,8 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 - **Right-click a message → Apps → Laporkan ke mod**: privately report a message. It's forwarded to the mods with a link, the reason, and a short AI summary.
 - **DISBOARD bump reminder** 2 hours after a successful `/bump`.
 - **Holiday greetings**: an AI-written greeting on Indonesian national holidays (Christmas, Eid al-Fitr, Lunar New Year, Independence Day, …) and a countdown before the big ones. **`/harilibur`** lists upcoming holidays.
+- **Invite tracker**: the welcome message says who invited a new member (by name, no ping). `/undangan top` ranks who brought in the most people who stayed, `/undangan cek` shows one member. Needs the bot to have **Manage Server**, which Discord requires for reading invite counts.
+- **Booster thank-you**: whenever someone boosts the server, ChatVM thanks them in the general channel and announces new server levels; boosters get a 💜 Server Booster line on `/profil`.
 - **`/afk`**: set an away status. Anyone who mentions you is told you're AFK, and it clears when you chat again.
 - A **rotating bot status**: the song playing, member count, holiday countdowns, and feature tips.
 
@@ -148,12 +151,13 @@ Command names are in Indonesian, since that's the server's main language.
 | `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |
 | `/sambungkata` | Word chain minigame |
 | `/confess kirim \| cek` | Anonymous confession, look up a sender with a logged reason *(admin)* |
-| `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch the voice log, message log, and Ramadan reminders on or off *(admin)* |
+| `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch the voice log, message log, Ramadan reminders, and booster thank-you on or off *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus \| lirik \| autoplay` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove, lyrics (with karaoke), autoplay |
 | `/warn beri \| lihat \| hapus` | Warnings with a DM and automatic timeouts *(mod)* |
 | `/bersihkan <member> <waktu> [lingkup]` | Delete a member's recent messages in this channel or everywhere *(mod)* |
 | `/kunci [lingkup] [durasi] [alasan]` · `/buka [lingkup]` | Emergency lock of this channel or every channel, and unlock *(mod)* |
 | `/jadwalsholat [kota]` | Today's imsak, prayer, and buka puasa times |
+| `/undangan top \| cek [member]` | Top inviters, and who invited a member |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |
 | `/lagimain [game]` | Who's playing what right now |

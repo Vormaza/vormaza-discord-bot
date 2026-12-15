@@ -44,6 +44,11 @@ function currentPeriod() {
   return ramadanPeriod(require('./holidays').cachedHolidays());
 }
 
+// Is today (WIB) a day of Ramadan? (the chat starter only talks about puasa then)
+function isRamadanToday() {
+  return ramadanDay(currentPeriod(), getWibDateKey()) !== null;
+}
+
 // Day of Ramadan for a date (1-based), or null outside Ramadan
 function ramadanDay(period, dateKey) {
   if (!period || dateKey < period.start || dateKey >= period.lebaran) return null;
@@ -218,6 +223,7 @@ module.exports = {
   setEnabled,
   startRamadan,
   statusLines,
+  isRamadanToday,
   handleJadwalSholat,
   // exported for testing
   ramadanPeriod,

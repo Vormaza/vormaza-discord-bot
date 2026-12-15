@@ -102,6 +102,7 @@ async function handleRole(interaction) {
 const FEATURES = {
   voiceLog: { module: './voiceLog', label: 'Log voice', on: 'Masuk, keluar, dan pindah voice dicatat di chat voice channel-nya.' },
   messageLog: { module: './messageLog', label: 'Log pesan', on: 'Pesan yang dihapus atau diedit dicatat di channel log pesan (atau channel mod).' },
+  boostThanks: { module: './boosts', label: 'Terima kasih booster', on: 'Setiap ada yang boost server, aku mengucapkan terima kasih di channel umum.' },
   ramadan: { module: './ramadan', label: 'Pengingat Ramadan', on: 'Selama Ramadan ada pengingat sahur, imsak, dan buka puasa (jadwal Jabodetabek) di channel pengingat Ramadan atau channel umum.' },
 };
 
