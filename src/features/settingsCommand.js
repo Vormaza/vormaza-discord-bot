@@ -22,7 +22,7 @@ async function handleView(interaction) {
   const lines = [
     ...Object.entries(CHANNEL_SETTINGS).map(([key, label]) => line(key, label, (id) => `<#${id}>`)),
     ...Object.entries(ROLE_SETTINGS).map(([key, label]) => line(key, label, (id) => `<@&${id}>`)),
-    `**Log voice** (\`/pengaturan fitur\`)\n${require('./voiceLog').isEnabled(interaction.guildId) ? 'Nyala' : 'Mati'}`,
+    ...Object.values(FEATURES).map((f) => `**${f.label}** (\`/pengaturan fitur\`)\n${require(f.module).isEnabled(interaction.guildId) ? 'Nyala' : 'Mati'}`),
   ];
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
@@ -98,11 +98,19 @@ async function handleRole(interaction) {
 }
 
 // On/off switches (currently only the voice log, which is on unless switched off)
+// Features an admin can switch on/off: module, label, what it does when on
+const FEATURES = {
+  voiceLog: { module: './voiceLog', label: 'Log voice', on: 'Masuk, keluar, dan pindah voice dicatat di chat voice channel-nya.' },
+  messageLog: { module: './messageLog', label: 'Log pesan', on: 'Pesan yang dihapus atau diedit dicatat di channel log pesan (atau channel mod).' },
+  ramadan: { module: './ramadan', label: 'Pengingat Ramadan', on: 'Selama Ramadan ada pengingat sahur, imsak, dan buka puasa (jadwal Jabodetabek) di channel pengingat Ramadan atau channel umum.' },
+};
+
 async function handleFeature(interaction) {
   const on = interaction.options.getBoolean('nyala');
-  await require('./voiceLog').setEnabled(interaction.guildId, on);
+  const feature = FEATURES[interaction.options.getString('jenis')] ?? FEATURES.voiceLog;
+  await require(feature.module).setEnabled(interaction.guildId, on);
   await send(interaction, {
-    content: on ? '✅ **Log voice** nyala. Masuk, keluar, dan pindah voice dicatat di chat voice channel-nya.' : '🔕 **Log voice** dimatikan.',
+    content: on ? `✅ **${feature.label}** nyala. ${feature.on}` : `🔕 **${feature.label}** dimatikan.`,
     flags: MessageFlags.Ephemeral,
   });
 }

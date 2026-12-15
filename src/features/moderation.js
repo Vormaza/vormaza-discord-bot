@@ -227,6 +227,7 @@ async function purgeChannel(channel, userId, cutoff) {
     before = batch.last().id;
   }
   let deleted = 0;
+  require('./messageLog').skipDeletes(ids); // /bersihkan logs its own summary
   for (let i = 0; i < ids.length; i += 100) {
     const chunk = ids.slice(i, i + 100);
     // bulkDelete takes 2-100 messages under 14 days old (the window is at most 7 days)

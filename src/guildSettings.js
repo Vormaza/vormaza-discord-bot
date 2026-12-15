@@ -14,6 +14,8 @@ const CHANNEL_SETTINGS = {
   confessionsChannelId: 'Channel confessions',
   bumpChannelId: 'Channel bump DISBOARD',
   forumChannelId: 'Forum tanya-jawab (post baru dijawab AI kalau belum ada yang jawab)',
+  messageLogChannelId: 'Channel log pesan dihapus/diedit (kosong = channel mod)',
+  ramadanChannelId: 'Channel pengingat sahur, imsak, dan buka (kosong = channel umum)',
 };
 const ROLE_SETTINGS = {
   motwRoleId: 'Role Member of the Week',
@@ -30,6 +32,7 @@ const YOIGAN_DEFAULTS = {
   motwRoleId: config.MOTW_ROLE_ID,
   eventsRoleId: config.EVENTS_ROLE_ID,
   activityExcludedChannelIds: config.ACTIVITY_EXCLUDED_CHANNEL_IDS,
+  ramadan: true, // sahur/imsak/buka reminders; other servers switch them on in /pengaturan fitur
 };
 
 const store = createGuildStore('settings.json', () => ({}));

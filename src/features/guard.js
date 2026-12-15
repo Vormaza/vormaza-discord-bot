@@ -269,6 +269,7 @@ async function punish(message, { title, reason, extraMessageIds = [], timeoutMs,
   const toDelete = [{ channelId: message.channelId, messageId: message.id }, ...extraMessageIds];
   if (me?.permissions.has(PermissionFlagsBits.ManageMessages)) {
     let deleted = 0;
+    require('./messageLog').skipDeletes(toDelete.map((m) => m.messageId)); // reported here instead
     for (const { channelId, messageId } of toDelete) {
       const channel = client.channels.cache.get(channelId);
       if (await channel?.messages.delete(messageId).then(() => true).catch(() => false)) deleted += 1;

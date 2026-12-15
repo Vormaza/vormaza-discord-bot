@@ -40,6 +40,9 @@ const { flushAchievements } = require('./src/features/achievements');
 const { startGameNews } = require('./src/features/gameNews');
 const { startSteamSales } = require('./src/features/steamSales');
 const { handleVoiceLog, startVoiceLog } = require('./src/features/voiceLog');
+const messageLog = require('./src/features/messageLog');
+const { startLockdown } = require('./src/features/lockdown');
+const { startRamadan } = require('./src/features/ramadan');
 const { flushWrites } = require('./src/storage');
 
 // The Presence Intent (for /lagimain) must be switched on in the Developer Portal.
@@ -120,6 +123,8 @@ async function main() {
       chatStarter: () => startChatStarter(client),
       gameNews: () => startGameNews(client),
       steamSales: () => startSteamSales(client),
+      lockdown: () => startLockdown(client),
+      ramadan: () => startRamadan(client),
     };
     for (const [name, start] of Object.entries(starters)) {
       Promise.resolve()
@@ -161,6 +166,17 @@ async function main() {
     } catch (error) {
       console.error('Error checking edited message:', error.message);
     }
+  });
+
+  // Message log: deleted and edited messages copied to the mod channel
+  client.on(Events.MessageDelete, (message) => {
+    messageLog.handleMessageDelete(message).catch((error) => console.error('Message log (delete) failed:', error.message));
+  });
+  client.on(Events.MessageBulkDelete, (messages, channel) => {
+    messageLog.handleMessageDeleteBulk(messages, channel).catch((error) => console.error('Message log (bulk) failed:', error.message));
+  });
+  client.on(Events.MessageUpdate, (oldMessage, newMessage) => {
+    messageLog.handleMessageEdit(oldMessage, newMessage).catch((error) => console.error('Message log (edit) failed:', error.message));
   });
 
   client.on(Events.InteractionCreate, handleInteraction);

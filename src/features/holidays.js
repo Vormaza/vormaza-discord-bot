@@ -188,6 +188,11 @@ async function handleHariLibur(interaction) {
 }
 
 // Next holiday, for the bot's rotating status
+// The calendar as last loaded (empty until the first load)
+function cachedHolidays() {
+  return calendar.events;
+}
+
 function getNextHoliday() {
   const next = calendar.events.find((h) => daysUntil(h.dateKey) >= 0);
   return next ? { ...next, days: daysUntil(next.dateKey) } : null;
@@ -212,6 +217,7 @@ module.exports = {
   startHolidays,
   handleHariLibur,
   getNextHoliday,
+  cachedHolidays,
   // exported for testing
   parseIcs,
   getHolidays,

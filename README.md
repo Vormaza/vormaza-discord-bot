@@ -104,7 +104,14 @@ An AI chat companion, minigames, weekly member awards, and plenty of small featu
 ### 🧹 Moderation tools (mods)
 - **`/warn beri`**: give a member a warning with a reason; they get a DM about it. Warnings expire after 30 days, and 3 active warnings mean an automatic timeout: 1 hour, then 1 day for the 4th, then 7 days. `/warn lihat` shows the history, `/warn hapus` removes one.
 - **`/bersihkan`**: delete one member's messages from the last 15 minutes up to 7 days, in this channel or in every channel and active thread. Only channels where both the bot and the mod may manage messages are touched.
-- Both are logged in #mod.
+- **`/kunci`**: an emergency lock for a raid or a fight, in this channel or every channel. Members can't send messages or start threads; mods keep talking. It opens again with `/buka` or after a chosen time (10 minutes to 24 hours), and every permission it touched goes back exactly as it was.
+- **Message log**: deleted and edited messages are copied to #mod (or a log channel set in `/pengaturan`), with the original text, attachment names, and a before/after for edits.
+- All of these are logged in #mod.
+
+### 🌙 Ramadan & special days
+- **Sahur, imsak, and buka puasa reminders** during Ramadan, with Jakarta's schedule for Jabodetabek (Kemenag data via myQuran). Members can reply to a reminder with "kalau Surabaya kapan?" and ChatVM answers with that city's times. On for YoiGan, switchable in `/pengaturan fitur`.
+- **`/jadwalsholat [kota]`**: today's imsak, prayer, and buka times for any Indonesian city (local WIB/WITA/WIT) or a city abroad (Aladhan).
+- **Status**: counts down to puasa, Lebaran, and the next holiday, shows today's buka time during Ramadan, and greets every holiday, national day, and international day ("💐 Selamat Hari Ibu!", "👨 Happy Father's Day!").
 
 ### 🛡️ For the owner
 - **Monthly report**: on the 1st of every month, the owner gets a DM with last month's numbers (members joined/left, messages, voice hours, busiest and quietest channels, busiest hour, top members, pending suggestions) plus an AI analysis with suggestions. **`/laporan`** *(admin)* shows the month so far.
@@ -141,10 +148,12 @@ Command names are in Indonesian, since that's the server's main language.
 | `/mabar <game> <jumlah> [waktu] [catatan]` | Find people to play with |
 | `/sambungkata` | Word chain minigame |
 | `/confess kirim \| cek` | Anonymous confession, look up a sender with a logged reason *(admin)* |
-| `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch features such as the voice log on or off *(admin)* |
+| `/pengaturan lihat \| channel \| role \| fitur` | Choose the channels and roles the bot uses, and switch the voice log, message log, and Ramadan reminders on or off *(admin)* |
 | `/musik putar \| radio \| skip \| stop \| jeda \| lanjut \| antrean \| sekarang \| volume \| ulang \| acak \| hapus \| lirik \| autoplay` | Music: play, radio, skip, stop, pause, resume, queue, now playing, volume, loop, shuffle, remove, lyrics (with karaoke), autoplay |
 | `/warn beri \| lihat \| hapus` | Warnings with a DM and automatic timeouts *(mod)* |
 | `/bersihkan <member> <waktu> [lingkup]` | Delete a member's recent messages in this channel or everywhere *(mod)* |
+| `/kunci [lingkup] [durasi] [alasan]` · `/buka [lingkup]` | Emergency lock of this channel or every channel, and unlock *(mod)* |
+| `/jadwalsholat [kota]` | Today's imsak, prayer, and buka puasa times |
 | `/saran kirim \| tanggapi` | Suggestion box: submit, respond *(admin)* |
 | `/harga <game>` | Cheapest price of a PC game |
 | `/lagimain [game]` | Who's playing what right now |

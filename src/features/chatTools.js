@@ -26,6 +26,17 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {} },
   },
   {
+    name: 'prayer_times',
+    description: 'Prayer times for a city on a date: imsak, subuh, terbit, dzuhur, ashar, maghrib (= buka puasa), isya. Indonesian cities use Kemenag\'s schedule in local time (WIB/WITA/WIT); cities abroad work too. Use for questions about sahur, imsak, buka puasa, or sholat times, e.g. someone replying to a Ramadan reminder with "kalau Surabaya kapan?". The reminders in the server use Jakarta (Jabodetabek).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        city: { type: 'string', description: 'City or regency, e.g. "Surabaya", "Kab. Bogor", "Tokyo". Default Jakarta.' },
+        date: { type: 'string', description: 'YYYY-MM-DD in WIB (optional, default today). Use tomorrow for "imsak besok" after maghrib.' },
+      },
+    },
+  },
+  {
     name: 'member_stats',
     description: "A member's stats in this server: join date, birthday, all-time messages and voice hours, this week's Member of the Week rank, awards won, minigame points, check-in streaks, and badges. Leave member empty for the person asking.",
     input_schema: {
@@ -82,6 +93,12 @@ async function freeGames() {
     const end = Date.parse(`${String(g.end_date).replace(' ', 'T')}Z`);
     return `${cleanTitle(g.title)} — ${g.platforms}, normally ${g.worth}, ${Number.isNaN(end) ? 'no end date' : `ends ${formatDate(end)}`}`;
   }).join('\n');
+}
+
+async function prayerTimesTool({ city, date }) {
+  const prayer = require('./prayerTimes');
+  const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? date : getWibDateKey();
+  return `Now in WIB: ${formatDate(Date.now())} ${String(getWibParts().hour).padStart(2, '0')}:${String(getWibParts().minute).padStart(2, '0')}.\n${prayer.describe(await prayer.getPrayerTimes(city, dateKey))}`;
 }
 
 async function upcomingHolidays() {
@@ -185,6 +202,7 @@ const HANDLERS = {
   game_price: gamePrice,
   free_games: freeGames,
   upcoming_holidays: upcomingHolidays,
+  prayer_times: prayerTimesTool,
   member_stats: memberStats,
   weekly_leaderboard: weeklyLeaderboard,
   who_is_playing: whoIsPlaying,

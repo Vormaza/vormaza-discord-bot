@@ -29,6 +29,8 @@ const { handleAfk } = require('./features/afk');
 const { handleHariLibur } = require('./features/holidays');
 const songQuiz = require('./features/songQuiz');
 const moderation = require('./features/moderation');
+const lockdown = require('./features/lockdown');
+const ramadan = require('./features/ramadan');
 const { handleDaily, handleWeekly } = require('./features/streaks');
 const { handleWrapped } = require('./features/wrapped');
 const { handleLaporan } = require('./features/monthlyReport');
@@ -257,7 +259,11 @@ const COMMAND_DEFINITIONS = [
       .addStringOption((option) => option
         .setName('jenis')
         .setDescription('Fitur apa')
-        .addChoices({ name: 'Log voice (masuk/keluar/pindah voice di chat voice channel)', value: 'voiceLog' })
+        .addChoices(
+          { name: 'Log voice (masuk/keluar/pindah voice di chat voice channel)', value: 'voiceLog' },
+          { name: 'Log pesan (pesan dihapus/diedit dicatat untuk mod)', value: 'messageLog' },
+          { name: 'Pengingat Ramadan (sahur, imsak, buka puasa)', value: 'ramadan' },
+        )
         .setRequired(true))
       .addBooleanOption((option) => option
         .setName('nyala')
@@ -447,6 +453,40 @@ const COMMAND_DEFINITIONS = [
         { name: 'Channel ini saja', value: 'channel' },
         { name: 'Semua channel', value: 'semua' },
       )),
+  new SlashCommandBuilder()
+    .setName('kunci')
+    .setDescription('Kunci channel darurat: member tidak bisa kirim pesan, mod tetap bisa (khusus mod)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .addStringOption((option) => option
+      .setName('lingkup')
+      .setDescription('Di mana (default: channel ini saja)')
+      .addChoices(
+        { name: 'Channel ini saja', value: 'channel' },
+        { name: 'Semua channel', value: 'semua' },
+      ))
+    .addIntegerOption((option) => option
+      .setName('durasi')
+      .setDescription('Buka otomatis setelah (kosongkan: sampai /buka)')
+      .addChoices(...lockdown.LOCK_DURATIONS))
+    .addStringOption((option) => option.setName('alasan').setDescription('Alasannya, ditampilkan ke member').setMaxLength(200)),
+  new SlashCommandBuilder()
+    .setName('buka')
+    .setDescription('Buka lagi channel yang dikunci, izinnya kembali seperti semula (khusus mod)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
+    .addStringOption((option) => option
+      .setName('lingkup')
+      .setDescription('Di mana (default: channel ini saja)')
+      .addChoices(
+        { name: 'Channel ini saja', value: 'channel' },
+        { name: 'Semua channel yang terkunci', value: 'semua' },
+      )),
+  new SlashCommandBuilder()
+    .setName('jadwalsholat')
+    .setDescription('Jadwal sholat hari ini, termasuk imsak dan buka puasa')
+    .addStringOption((option) => option
+      .setName('kota')
+      .setDescription('Kota/kabupaten, contoh: Surabaya, Kab. Bogor, Tokyo (default: Jakarta)')
+      .setMaxLength(60)),
   new SlashCommandBuilder()
     .setName('giveaway')
     .setDescription('Adakan giveaway (khusus admin)')
@@ -655,8 +695,8 @@ async function handleHelp(interaction) {
         value: 'Admin bisa mengadakan giveaway. Klik **Ikut 🎉**, pemenang diundi otomatis saat waktunya habis.',
       },
       {
-        name: '🛡️ /warn & 🧹 /bersihkan (khusus mod)',
-        value: '`/warn beri` peringatan + DM ke member; 3 peringatan aktif (30 hari) = timeout otomatis 1 jam, lalu 1 hari, lalu 7 hari. `/bersihkan` hapus pesan satu member dari 15 menit sampai 7 hari terakhir, di channel ini atau semua channel. Semua tercatat di channel mod.',
+        name: '🛡️ Moderasi (khusus mod)',
+        value: '`/warn` peringatan + DM; 3 aktif (30 hari) = timeout otomatis 1 jam → 1 hari → 7 hari. `/bersihkan` hapus pesan satu member (15 menit–7 hari, channel ini/semua). `/kunci` kunci darurat channel ini/semua, `/buka` kembalikan izin seperti semula. Pesan yang dihapus/diedit dicatat di channel mod.',
       },
       {
         name: '📝 /rangkum [jumlah]',
@@ -675,8 +715,8 @@ async function handleHelp(interaction) {
         value: `Setiap Senin jam 00.00 WIB, member paling aktif di chat dan voice minggu itu diumumkan di ${general} (plus rekap server dan topik obrolan minggu itu) dan dapat role Member of the Week. Cek posisimu pakai \`/aktivitas\`.`,
       },
       {
-        name: '💤 /afk & 📅 /harilibur',
-        value: '`/afk` tandai kamu sedang AFK, yang mention kamu akan diberi tahu. `/harilibur` hari libur terdekat. Aku juga mengucapkan selamat di hari besar.',
+        name: '💤 /afk, 📅 /harilibur & 🕌 /jadwalsholat',
+        value: '`/afk` tandai kamu sedang AFK, yang mention kamu akan diberi tahu. `/harilibur` hari libur terdekat. `/jadwalsholat [kota]` imsak, sholat, dan buka puasa. Saat Ramadan ada pengingat sahur, imsak, dan buka (Jabodetabek); reply pengingatnya untuk tanya kota lain.',
       },
       {
         name: '⏰ /ingatkan',
@@ -759,6 +799,9 @@ const COMMAND_HANDLERS = {
   pengaturan: handlePengaturan,
   warn: moderation.handleWarn,
   bersihkan: moderation.handleBersihkan,
+  kunci: lockdown.handleKunci,
+  buka: lockdown.handleBuka,
+  jadwalsholat: ramadan.handleJadwalSholat,
 };
 
 async function registerCommands(client) {
